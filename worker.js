@@ -1,4 +1,4 @@
-const VERSION = "1.4.2";
+const VERSION = "1.4.3";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -242,7 +242,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.4.2"
+        "User-Agent": "APlusGPT-Worker/1.4.3"
       },
       body: JSON.stringify({
         language: target.language,
@@ -279,7 +279,7 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.4.2" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.4.3" }
     });
     if (!listResp.ok) {
       return { stdout: "", stderr: `Wandbox list fetch failed (HTTP ${listResp.status})`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
@@ -308,16 +308,22 @@ async function executeCodeWandbox(language, code) {
       return { stdout: "", stderr: `No Wandbox compiler found for: ${lang}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
     }
 
+    // JAVA FIX: Wandbox saves file as prog.java. Remove 'public' from class declarations.
+    let finalCode = String(code || "");
+    if (lang === "java") {
+      finalCode = finalCode.replace(/\bpublic\s+class\s+([A-Za-z_]\w*)/g, "class $1");
+    }
+
     const resp = await fetch("https://wandbox.org/api/compile.json", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.4.2"
+        "User-Agent": "APlusGPT-Worker/1.4.3"
       },
       body: JSON.stringify({
         compiler: picked.name,
-        code: String(code || ""),
+        code: finalCode,
         "compiler-option-raw": "",
         "runtime-option-raw": ""
       })
@@ -351,7 +357,7 @@ async function executeCodeWandbox(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.4.2", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: { "user-agent": "APlusGPT-Agent/1.4.3", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
@@ -369,7 +375,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.4.2", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.4.3", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -637,7 +643,7 @@ function detectIntent(message) {
 
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.4.2), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.4.3), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
 1. UNIVERSAL VERIFICATION: Never assume correctness. Double-check calculations/edge cases. If not executed, state [UNVERIFIED].
