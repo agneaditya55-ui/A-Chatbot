@@ -1,4 +1,4 @@
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -141,17 +141,28 @@ function safeUrl(raw) {
 }
 
 /* ================================
-   SAFE CODE CLEANER (Markdown Strip Only)
+   CODE EXTRACTION + AUTO-EXECUTE HELPERS
 ================================ */
+
+function extractCodeBlocks(text) {
+  const blocks = [];
+  if (!text) return blocks;
+  const regex = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    blocks.push({
+      language: (match[1] || "").trim(),
+      code: match[2].trim()
+    });
+  }
+  return blocks;
+}
 
 function stripCodeArtifacts(code) {
   if (!code) return "";
   let fixed = String(code);
-  // Remove invisible chars
   fixed = fixed.replace(/[\u200B-\u200D\uFEFF]/g, "");
-  // Remove markdown fences on their own lines
   fixed = fixed.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
-  // Remove [java] / [python] style labels
   fixed = fixed.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
   return fixed.trim();
 }
@@ -242,7 +253,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.6.0"
+        "User-Agent": "APlusGPT-Worker/1.7.0"
       },
       body: JSON.stringify({
         language: target.language,
@@ -282,7 +293,7 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.6.0" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.7.0" }
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -310,7 +321,7 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.6.0"
+        "User-Agent": "APlusGPT-Worker/1.7.0"
       },
       body: JSON.stringify({
         compiler: picked.name,
@@ -399,7 +410,7 @@ async function executeCodeJudge0(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.6.0", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: { "user-agent": "APlusGPT-Agent/1.7.0", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
@@ -417,7 +428,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.6.0", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.7.0", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -685,14 +696,14 @@ function detectIntent(message) {
 
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.6.0), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.7.0), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
 1. UNIVERSAL VERIFICATION: Double-check all calculations and code syntax.
 2. ZERO-TRUNCATION: Give complete deliverables.
 3. EDGE-CASE SANITIZATION: Handle NaN, Infinity, and invalid inputs.
 4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python, EVERY multiplication must use explicit "*". NEVER write "4.0 x x x". Write "4.0 * x * x * x". NEVER put "*" before variable names or type keywords.
-5. GROUNDED HONESTY: Never fake execution or sources.
+5. GROUNDED HONESTY: Never fake execution or sources. If you cannot run code, state NOT EXECUTED.
 
 COMMANDS:
 - /research <topic>: Wikipedia research
@@ -700,13 +711,21 @@ COMMANDS:
 - /analyze: Analyze attached file
 - /execute <lang> <code>: Real execution (Piston/Wandbox/Judge0)
 
+AUTO-EXECUTE BEHAVIOR:
+When user says "execute/run/test this code", the system may automatically run your code
+and send you the ACTUAL output. When that happens:
+- Use ONLY the actual output provided
+- Report exit code, stdout, stderr accurately
+- If error occurred, explain exact error and provide fix
+- NEVER invent or simulate output
+
 RETRIEVED KNOWLEDGE:
 ${context || "(No matching saved knowledge was found.)"}
 `;
 }
 
 /* ================================
-   TASK HANDLER
+   TASK HANDLER (WITH AUTO-EXECUTE)
 ================================ */
 
 async function handleTask(req, env, body) {
@@ -775,14 +794,60 @@ async function handleTask(req, env, body) {
   const isCodePrompt = /\b(java|python|javascript|code|function|class|solver|algorithm|math|derivative|hessian|proof)\b/i.test(message);
   const temp = isCodePrompt ? 0.1 : 0.25;
 
-  const answer = await runAI(env, [
+  let answer = await runAI(env, [
     { role: "system", content: system },
     ...history,
     { role: "user", content: message }
   ], 1800, temp);
 
+  // ============ AUTO-EXECUTE LOGIC (NEW in v1.7.0) ============
+  let executionResult = null;
+  const wantsExecution = /\b(execute|run|chalao|run\s*karo|test\s*karo|compile|verify|run\s*it|chalado)\b/i.test(message);
+  const codeBlocks = extractCodeBlocks(answer);
+
+  if (wantsExecution && codeBlocks.length > 0) {
+    const lastBlock = codeBlocks[codeBlocks.length - 1];
+    const langMap = {
+      "java": "java",
+      "python": "python",
+      "py": "python",
+      "javascript": "js",
+      "js": "js",
+      "c": "c",
+      "cpp": "cpp",
+      "c++": "cpp"
+    };
+    const detectedLang = langMap[lastBlock.language.toLowerCase()] || null;
+
+    if (detectedLang) {
+      try {
+        executionResult = await executeCodePiston(detectedLang, stripCodeArtifacts(lastBlock.code));
+
+        // Send actual output back to AI for verified answer
+        const verifyPrompt = `You wrote this code:\n\`\`\`${lastBlock.language}\n${lastBlock.code}\n\`\`\`\n\nThe code was executed. ACTUAL output:\n\nExit Code: ${executionResult.exitCode}\nSTDOUT:\n${executionResult.stdout || "(empty)"}\nSTDERR:\n${executionResult.stderr || "(empty)"}\nEngine: ${executionResult.engine}\n\nProvide:\n1. Execution status (SUCCESS/FAILED)\n2. Exact output verification\n3. If failed, explain error + fixed code\n4. Confirmation of what was verified\n\nBe honest — use ONLY this actual output. Never fabricate.`;
+
+        answer = await runAI(env, [
+          { role: "system", content: system },
+          ...history,
+          { role: "user", content: message },
+          { role: "assistant", content: answer },
+          { role: "user", content: verifyPrompt }
+        ], 1600, 0.2);
+      } catch (execErr) {
+        executionResult = {
+          exitCode: -1,
+          stdout: "",
+          stderr: "Auto-execution failed: " + execErr.message,
+          engine: "error"
+        };
+      }
+    }
+  }
+  // ============ END AUTO-EXECUTE ============
+
   return json({
     answer,
+    execution: executionResult,
     task: { type: "assistant_task", status: "answered" },
     knowledgeUsed: knowledge.length,
     knowledgeSources: knowledge.map(item => ({
@@ -822,7 +887,7 @@ async function route(req, env) {
         { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
-        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0" },
+        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
     });
