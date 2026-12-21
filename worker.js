@@ -1,6 +1,5 @@
-const VERSION = "1.4.0";
+const VERSION = "1.4.1";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
-// Optional: In Cloudflare Settings -> Variables, you can set AI_MODEL to "@cf/qwen/qwen2.5-coder-32b-instruct" for better coding.
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
 const SESSION_LIFETIME_SECONDS = 12 * 60 * 60;
@@ -150,44 +149,30 @@ function safeUrl(raw) {
 }
 
 /* ================================
-   AUTO CODE POST-PROCESSOR (Fix implicit multiplication)
+   AUTO CODE POST-PROCESSOR
 ================================ */
 
 function fixCodeMultiplication(text) {
   if (!text) return text;
-
-  // Process only code blocks ```...```
   return text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
     let fixed = code;
-
-    // 1. Number followed by Math.pow
     fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+Math\.pow/g, "$1 * Math.pow");
-
-    // 2. Number followed by variable (e.g., "2.0  x" or "4.0 y")
     fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+(?=[a-zA-Z_][a-zA-Z0-9_]*\b)/g, (m, num, offset, str) => {
       const nextWord = str.slice(offset + m.length).match(/^[a-zA-Z_]\w*/)?.[0];
       const keywords = ["return","if","else","for","while","new","public","private","static","class","int","double","float","long","boolean","void","enum","String","System","Math","true","false","null"];
       if (keywords.includes(nextWord)) return m;
       return num + " * ";
     });
-
-    // 3. Variable followed by variable (e.g., "x  y", "H  H")
     const kw = "return|if|else|for|while|new|public|private|static|class|int|double|float|long|boolean|void|enum|String|System|Math|true|false|null|break|continue|switch|case|default|try|catch|finally|throw|throws|extends|implements|package|import";
     fixed = fixed.replace(new RegExp(`\\b([a-zA-Z_]\\w*)\\s+(?=[a-zA-Z_]\\w*\\b)(?!(?:${kw})\\b)`, "g"), "$1 * ");
-
-    // 4. Array access followed by array access / variable: "H[0][0]  H[1][1]" or "grad[0]  grad[0]"
     fixed = fixed.replace(/(\])\s+(?=[a-zA-Z_]\w*|\[)/g, "$1 * ");
-
-    // 5. Closing parenthesis followed by variable/number (like ")  x" or ") 2.0")
     fixed = fixed.replace(/(\))\s+(?=[a-zA-Z0-9_(])/g, "$1 * ");
-
-    // 6. Variable followed by "(" is a function call, don't touch. Variable followed by "[" is array access, don't touch.
     return "```" + lang + "\n" + fixed + "```";
   });
 }
 
 /* ================================
-   AI ENGINE (v1.4.0 - Auto-Continuation + Temp control)
+   AI ENGINE (v1.4.1)
 ================================ */
 
 async function runAISingle(env, messages, maxTokens = 1200, temp = 0.25) {
@@ -234,17 +219,14 @@ async function runAISingle(env, messages, maxTokens = 1200, temp = 0.25) {
 async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
   let fullText = "";
   let currentMessages = [...messages];
-  let maxChunks = 3; // Up to 3 continuations if truncated
+  let maxChunks = 3;
 
   for (let i = 0; i < maxChunks; i++) {
     const { answer, finishReason } = await runAISingle(env, currentMessages, maxTokens, temp);
     fullText += (fullText ? "\n" : "") + answer;
 
-    if (finishReason !== "length") {
-      break;
-    }
+    if (finishReason !== "length") break;
 
-    // Auto-continue if truncated
     currentMessages = [
       ...currentMessages,
       { role: "assistant", content: answer },
@@ -256,7 +238,7 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
 }
 
 /* ================================
-   REAL CODE EXECUTION (Piston API)
+   CODE EXECUTION — PISTON + WANDBOX FALLBACK (NEW!)
 ================================ */
 
 async function executeCodePiston(language, code) {
@@ -274,28 +256,114 @@ async function executeCodePiston(language, code) {
   const target = langMap[String(language || "").toLowerCase()];
   if (!target) throw new Error("Unsupported execution language. Supported: js, python, java, c, cpp.");
 
-  const resp = await fetch("https://emkc.org/api/v2/piston/execute", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  try {
+    const resp = await fetch("https://emkc.org/api/v2/piston/execute", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "APlusGPT-Worker/1.4.1"
+      },
+      body: JSON.stringify({
+        language: target.language,
+        version: target.version,
+        files: [{ content: String(code || "") }]
+      })
+    });
+
+    if (resp.status === 401 || resp.status === 403) {
+      // Piston requires auth now — fallback to Wandbox
+      return await executeCodeWandbox(language, code);
+    }
+
+    if (!resp.ok) {
+      // Fallback for other Piston errors
+      return await executeCodeWandbox(language, code);
+    }
+
+    const data = await resp.json();
+    const out = {
+      stdout: data?.run?.stdout || "",
+      stderr: data?.run?.stderr || "",
+      exitCode: data?.run?.code ?? -1,
       language: target.language,
       version: target.version,
-      files: [{ content: String(code || "") }]
-    })
-  });
+      engine: "piston"
+    };
 
-  if (!resp.ok) {
-    throw new Error("Piston API returned HTTP " + resp.status);
+    if (!out.stdout && !out.stderr && (out.exitCode === -1 || out.exitCode === 0)) {
+      // Empty unexpected result — try Wandbox
+      return await executeCodeWandbox(language, code);
+    }
+    return out;
+  } catch (err) {
+    // Network/Piston down — fallback
+    return await executeCodeWandbox(language, code);
   }
+}
 
-  const data = await resp.json();
-  return {
-    stdout: data?.run?.stdout || "",
-    stderr: data?.run?.stderr || "",
-    exitCode: data?.run?.code ?? -1,
-    language: target.language,
-    version: target.version
+async function executeCodeWandbox(language, code) {
+  const compilerMap = {
+    "java": "openjdk-jdk-15.0.2+5",
+    "python": "cpython-3.10.0",
+    "py": "cpython-3.10.0",
+    "javascript": "nodejs-18.15.0",
+    "js": "nodejs-18.15.0",
+    "c": "gcc-head-c",
+    "cpp": "gcc-head",
+    "c++": "gcc-head"
   };
+
+  const compiler = compilerMap[String(language || "").toLowerCase()] || "cpython-3.10.0";
+
+  try {
+    const resp = await fetch("https://wandbox.org/api/compile.json", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "APlusGPT-Worker/1.4.1"
+      },
+      body: JSON.stringify({
+        compiler: compiler,
+        code: String(code || ""),
+        "compiler-option-raw": "",
+        "runtime-option-raw": ""
+      })
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      return {
+        stdout: "",
+        stderr: `Wandbox API error (HTTP ${resp.status}). ${errText.slice(0, 300)}`,
+        exitCode: -1,
+        language: language,
+        version: compiler,
+        engine: "wandbox"
+      };
+    }
+
+    const data = await resp.json();
+    const statusNum = Number(data.status || 0);
+    return {
+      stdout: data.program_output || "",
+      stderr: data.program_error || data.compiler_error || data.compiler_message || "",
+      exitCode: statusNum,
+      language: language,
+      version: compiler,
+      engine: "wandbox"
+    };
+  } catch (err) {
+    return {
+      stdout: "",
+      stderr: `Both Piston and Wandbox execution services failed. ${err.message}`,
+      exitCode: -1,
+      language: language,
+      version: compiler,
+      engine: "failed"
+    };
+  }
 }
 
 /* ================================
@@ -306,7 +374,7 @@ async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.4.0",
+      "user-agent": "APlusGPT-Agent/1.4.1",
       "accept": "text/html,text/plain,application/xhtml+xml"
     },
     redirect: "follow",
@@ -332,7 +400,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.4.0", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.4.1", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -448,7 +516,7 @@ function normalizeHistory(history, currentMessage) {
 }
 
 /* ================================
-   D1 KNOWLEDGE STORAGE (Honest Verification)
+   D1 KNOWLEDGE STORAGE
 ================================ */
 
 function decodeKnowledgeRow(row) {
@@ -524,15 +592,11 @@ async function saveEntry(env, entry) {
     entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString()
   ).run();
 
-  // HONEST VERIFICATION: Read back from D1
   const verify = await env.DB.prepare(
     `SELECT id, title FROM knowledge WHERE id=? AND user_id=?`
   ).bind(String(entry.id), OWNER_ID).first();
 
-  if (!verify) {
-    throw new Error("D1 save verification failed: Record not found after insert.");
-  }
-
+  if (!verify) throw new Error("D1 save verification failed: Record not found after insert.");
   return { ...entry, verified: true };
 }
 
@@ -634,7 +698,7 @@ function detectIntent(message) {
 
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.4.0), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.4.1), a high-reliability, universal problem-solving AI assistant.
 
 ==================================================
 5 UNIVERSAL LAWS (APPLY TO EVERY TASK: MATH, CODE, RESEARCH, LOGIC)
@@ -668,7 +732,7 @@ Distinguish clearly between:
 If D1 save or search wasn't verified, state "Not verified / Not saved".
 
 ==================================================
-MANDATORY 4-STEP PIPELINE (RUN INTERNALLY ON EVERY TASK)
+MANDATORY 4-STEP PIPELINE
 ==================================================
 1. PLAN: Break the task into sub-tasks and list all requirements.
 2. SOLVE: Work step-by-step (derivations, explicit code, structured research).
@@ -683,17 +747,17 @@ MANDATORY 4-STEP PIPELINE (RUN INTERNALLY ON EVERY TASK)
 ==================================================
 CAPABILITIES & COMMANDS
 ==================================================
-1. Normal Chat / Coding / Math: Reply directly in user's language (Hindi/Hinglish/English).
-2. /research <topic>: Search Hindi & English Wikipedia and synthesize with sources.
+1. Normal Chat / Coding / Math: Reply directly in user's language.
+2. /research <topic>: Wikipedia research with sources.
 3. /learn <url or topic>: Read website/Wikipedia and prepare knowledge note.
 4. /analyze: Analyze attached text files.
-5. /execute <language> <code> or via /task: Run code via Piston API and return real stdout/stderr/exitCode.
-6. D1 Knowledge: Automatically searched when relevant. When referencing D1 knowledge, include heading "D1 से मिली जानकारी" with exact title & ID.
+5. /execute <language> <code>: Run code via Piston/Wandbox and return real stdout/stderr/exitCode.
+6. D1 Knowledge: Automatically searched. Reference with "D1 से मिली जानकारी" and exact ID when used.
 
 STRICT RESTRICTIONS:
 - Do not reveal chain-of-thought or internal reasoning.
-- Do not claim desktop control or binary AC7 editing (not installed).
-- Do not start research/learn automatically unless /command is used.
+- Do not claim desktop control or binary AC7 editing.
+- Do not start /research or /learn automatically unless commanded.
 
 ==================================================
 RETRIEVED KNOWLEDGE CONTEXT
@@ -730,7 +794,6 @@ async function handleTask(req, env, body) {
   }
 
   if (intent.type === "execute") {
-    // Format: /execute js console.log("hi")  OR body.language + body.code
     let lang = body.language || "js";
     let code = body.code || intent.raw;
     const match = intent.raw.match(/^(js|javascript|py|python|java|c|cpp|c\+\+)\s+([\s\S]+)$/i);
@@ -740,7 +803,7 @@ async function handleTask(req, env, body) {
     }
     const exec = await executeCodePiston(lang, code);
     return json({
-      answer: `Execution Result (${exec.language}):\nExit Code: ${exec.exitCode}\nSTDOUT:\n${exec.stdout || "(empty)"}\nSTDERR:\n${exec.stderr || "(empty)"}`,
+      answer: `Execution Result (${exec.language}) [${exec.engine || 'engine'}]:\nExit Code: ${exec.exitCode}\nSTDOUT:\n${exec.stdout || "(empty)"}\nSTDERR:\n${exec.stderr || "(empty)"}`,
       execution: exec,
       task: { type: "code_execution", status: "executed" }
     });
@@ -750,19 +813,12 @@ async function handleTask(req, env, body) {
   if (intent.type === "analyze" || (fileText && body.fileName)) {
     if (!fileText.trim()) throw new Error("Attach a readable text file and send /analyze.");
     const answer = await runAI(env, [
-      {
-        role: "system",
-        content: buildSystemPrompt("(File analysis mode)")
-      },
-      {
-        role: "user",
-        content: `Task: ${message}\nFile: ${String(body.fileName || "provided text").slice(0, 180)}\n\nContent:\n${fileText}`
-      }
+      { role: "system", content: buildSystemPrompt("(File analysis mode)") },
+      { role: "user", content: `Task: ${message}\nFile: ${String(body.fileName || "provided text").slice(0, 180)}\n\nContent:\n${fileText}` }
     ], 1600, 0.2);
     return json({ answer, task: { type: "file_analysis", status: "completed" } });
   }
 
-  // Automatic D1 retrieval
   const knowledge = await searchKnowledge(env, message, body.knowledge || []);
   const d1Knowledge = knowledge.filter(item => item.retrievalSource === "d1");
   const browserKnowledge = knowledge.filter(item => item.retrievalSource === "browser");
@@ -779,7 +835,6 @@ async function handleTask(req, env, body) {
   const history = normalizeHistory(body.history, message);
   const system = buildSystemPrompt(context);
 
-  // Lower temperature for coding/math prompts
   const isCodePrompt = /\b(java|python|javascript|code|function|class|solver|algorithm|math|derivative|hessian|proof)\b/i.test(message);
   const temp = isCodePrompt ? 0.15 : 0.25;
 
@@ -848,7 +903,7 @@ async function route(req, env) {
         { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
-        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston API" },
+        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox fallback" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
     });
