@@ -1,18 +1,18 @@
 
 /**
- * A+ GPT AGENT ENGINE v1.3.1
+ * A+ GPT AGENT ENGINE v1.3.2
  * Cloudflare Workers AI + D1
  *
  * Required bindings:
- * AI  = Workers AI
- * DB  = D1 database (aplus-gpt-memory)
+ * AI = Workers AI
+ * DB = D1 database (aplus-gpt-memory)
  *
  * Required secrets:
  * APP_PASSWORD
  * SESSION_SECRET
  */
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -326,7 +326,7 @@ async function readWebsite(raw) {
 
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.3.1",
+      "user-agent": "APlusGPT-Agent/1.3.2",
       "accept": "text/html,text/plain,application/xhtml+xml"
     },
     redirect: "follow",
@@ -376,7 +376,7 @@ async function wikiApi(language, params) {
 
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.3.1",
+      "user-agent": "APlusGPT-Agent/1.3.2",
       "accept": "application/json"
     },
     signal: AbortSignal.timeout(15000)
@@ -623,6 +623,10 @@ function decodeKnowledgeRow(row) {
   };
 }
 
+/* ================================
+   IMPROVED D1 KNOWLEDGE SEARCH
+================================ */
+
 async function searchKnowledge(env, query, clientKnowledge = []) {
   const local = Array.isArray(clientKnowledge)
     ? clientKnowledge.slice(0, 5)
@@ -630,46 +634,56 @@ async function searchKnowledge(env, query, clientKnowledge = []) {
 
   if (!env.DB) return local;
 
-  const terms = String(query || "")
+  const stopWords = new Set([
+    "the", "is", "are", "was", "were", "a", "an",
+    "and", "or", "to", "of", "in", "on", "for",
+    "with", "about", "from", "my", "me", "you",
+    "your", "this", "that", "it", "do", "does",
+    "can", "could", "please", "explain", "tell",
+    "show", "find", "search", "retrieve", "get",
+    "database", "permanent", "knowledge", "saved",
+    "note", "notes", "lesson", "lessons",
+    "kya", "hai", "hain", "ka", "ki", "ke",
+    "ko", "mein", "se", "aur", "mujhe", "mera",
+    "meri", "batao", "samjhao", "karo"
+  ]);
+
+  const normalized = String(query || "")
     .toLowerCase()
-    .split(/[^a-z0-9\u0900-\u097f]+/i)
-    .filter(term => term.length > 1)
-    .slice(0, 5);
+    .replace(/temporal\s+dead\s+zone/g, "temporal dead zone tdz")
+    .replace(/[^a-z0-9\u0900-\u097f]+/gi, " ")
+    .trim();
 
-  let result;
+  const terms = [...new Set(
+    normalized.split(/\s+/)
+      .filter(term =>
+        term.length > 1 && !stopWords.has(term)
+      )
+  )].slice(0, 10);
 
-  if (!terms.length) {
-    result = await env.DB.prepare(
-      `SELECT id,title,content,source_url,keywords,created_at
-       FROM knowledge
-       WHERE user_id=?
-       ORDER BY created_at DESC
-       LIMIT 5`
-    ).bind(OWNER_ID).all();
+  if (!terms.length) return local;
 
-  } else {
-    const clauses = terms.map(() =>
-      "(LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(keywords) LIKE ?)"
-    ).join(" OR ");
+  const clauses = terms.map(() =>
+    "(LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(keywords) LIKE ?)"
+  ).join(" OR ");
 
-    const binds = terms.flatMap(term => [
-      `%${term}%`,
-      `%${term}%`,
-      `%${term}%`
-    ]);
+  const binds = terms.flatMap(term => [
+    `%${term}%`,
+    `%${term}%`,
+    `%${term}%`
+  ]);
 
-    result = await env.DB.prepare(
-      `SELECT id,title,content,source_url,keywords,created_at
-       FROM knowledge
-       WHERE user_id=? AND (${clauses})
-       ORDER BY created_at DESC
-       LIMIT 6`
-    ).bind(OWNER_ID, ...binds).all();
-  }
+  const result = await env.DB.prepare(
+    `SELECT id,title,content,source_url,keywords,created_at
+     FROM knowledge
+     WHERE user_id=? AND (${clauses})
+     ORDER BY created_at DESC
+     LIMIT 10`
+  ).bind(OWNER_ID, ...binds).all();
 
   const saved = (result.results || []).map(decodeKnowledgeRow);
 
-  return [...saved, ...local].slice(0, 8);
+  return [...saved, ...local].slice(0, 10);
 }
 
 async function saveEntry(env, entry) {
@@ -811,22 +825,8 @@ async function learnFromTopic(env, topic, mode) {
 }
 
 /* ================================
-   INTENT DETECTION - FIXED
+   INTENT DETECTION
 ================================ */
-
-/*
-  IMPORTANT:
-  Natural language chat must NEVER be routed to research
-  just because it contains words like "research", "learn",
-  "study", "Hindi" or "JavaScript".
-
-  Only explicit slash commands trigger special routes.
-
-  /research topic
-  /learn topic
-  /learn https://example.com
-  /analyze
-*/
 
 function detectIntent(message) {
   const q = String(message || "").trim();
@@ -977,6 +977,8 @@ async function handleTask(req, env, body) {
     });
   }
 
+  /* AUTOMATIC D1 RETRIEVAL */
+
   const knowledge = await searchKnowledge(
     env,
     message,
@@ -984,10 +986,12 @@ async function handleTask(req, env, body) {
   );
 
   const context = knowledge.map(item =>
+    `KNOWLEDGE ID: ${item.id || "ID unavailable"}\n` +
     `TITLE: ${item.title}\n` +
     `SOURCE: ${item.sourceUrl || "saved knowledge"}\n` +
-    `${item.summary || ""}`
-  ).join("\n\n").slice(0, 9000);
+    `SUMMARY:\n${item.summary || ""}\n` +
+    `FULL TEXT:\n${item.fullText || ""}`
+  ).join("\n\n--------------------\n\n").slice(0, 9000);
 
   const history = normalizeHistory(
     body.history,
@@ -1002,7 +1006,7 @@ AVAILABLE CAPABILITIES:
 2. Learning readable public HTML/text websites.
 3. Preparing topic study notes.
 4. Analyzing text-based files supplied by the frontend.
-5. Searching saved knowledge when available.
+5. Searching saved knowledge in D1 when available.
 6. Answering questions and planning tasks.
 
 BEHAVIOR RULES:
@@ -1025,6 +1029,10 @@ BEHAVIOR RULES:
 - Do not pretend that unsupported features exist.
 - Binary AC7 editing and desktop control are not installed in this deployment.
 - Distinguish completed work from pending work.
+- When saved knowledge is supplied, use it as retrieved reference material.
+- Never claim a knowledge note was retrieved unless it appears in the supplied SAVED KNOWLEDGE context.
+- When asked for a knowledge ID, return the actual KNOWLEDGE ID from the supplied context.
+- Clearly distinguish saved knowledge from general model knowledge.
 
 SAVED KNOWLEDGE:
 ${context || "(No matching saved knowledge was found.)"}
@@ -1126,7 +1134,7 @@ async function route(req, env) {
           id: "knowledge-retrieval",
           name: "Knowledge retrieval",
           status: env.DB ? "persistent" : "browser-only",
-          scope: "D1 when bound, otherwise frontend-provided knowledge"
+          scope: "Automatic D1 retrieval when bound, plus frontend knowledge"
         },
         {
           id: "binary-file-editing",
