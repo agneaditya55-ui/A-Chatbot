@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>A+ GPT</title>
+<title>A+ GPT — Self-Learning AI</title>
 <style>
   :root {
     --bg: #212121; --bg-sidebar: #171717; --bg-hover: #2f2f2f;
@@ -70,6 +70,7 @@
   .chat-item:hover .delete-btn { display: block; }
   .chat-item .delete-btn:hover { color: #ff6b6b; }
   .chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
   .sidebar-footer {
     padding: 10px; border-top: 1px solid var(--border);
     display: flex; flex-direction: column; gap: 4px;
@@ -172,6 +173,12 @@
   .research-source.done { color: var(--accent); }
   .research-source.error { color: #ff6b6b; }
 
+  .knowledge-badge {
+    display: inline-block; padding: 4px 10px; border-radius: 6px;
+    background: #17362b; color: #7ce0be; font-size: 11px; font-weight: 500;
+    margin-top: 8px; border: 1px solid #235845;
+  }
+
   .attachments-preview {
     display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
   }
@@ -245,7 +252,7 @@
   .modal-body input:focus, .modal-body textarea:focus { border-color: var(--accent); }
   .modal-body textarea {
     font-family: 'Monaco', 'Menlo', monospace; font-size: 12px;
-    min-height: 420px; resize: vertical; line-height: 1.5;
+    min-height: 360px; resize: vertical; line-height: 1.5;
   }
   .modal-footer {
     padding: 12px 20px; border-top: 1px solid var(--border);
@@ -329,7 +336,7 @@
     #composer { padding: 8px 12px 16px; padding-bottom: max(16px, env(safe-area-inset-bottom, 16px)); }
     .topbar { padding: 8px 12px; }
     .modal { max-height: 95vh; }
-    .modal-body textarea { min-height: 300px; font-size: 11px; }
+    .modal-body textarea { min-height: 260px; font-size: 11px; }
     .research-panel { font-size: 11px; }
     .storage-badge { font-size: 9px; padding: 1px 5px; }
   }
@@ -356,6 +363,7 @@
     <button class="footer-btn" id="settingsBtn">⚙️ Settings</button>
     <button class="footer-btn" id="sourceBtn">📝 Edit Source</button>
     <button class="footer-btn" id="exportBtn">⬇️ Export Chat</button>
+    <button class="footer-btn" id="storageBtn">🗄️ Open Storage</button>
   </div>
 </aside>
 <div id="sidebar-backdrop"></div>
@@ -372,27 +380,31 @@
     <div class="composer-inner">
       <button class="icon-btn" id="attachBtn" title="Attach files">📎</button>
       <input type="file" id="fileInput" style="display:none" multiple>
-      <textarea id="input" rows="1" placeholder="Message A+ GPT..."></textarea>
+      <textarea id="input" rows="1" placeholder="Message A+ GPT... (Try: 'duniya me kitne desh hai', 'research black hole', 'is website se seekho https://...', 'summary do')"></textarea>
       <button class="send-btn" id="sendBtn" disabled title="Send">➤</button>
     </div>
   </div>
 </main>
 
+<!-- Settings Modal -->
 <div class="modal-overlay" id="settingsModal">
   <div class="modal">
     <div class="modal-header">
-      <h2>Settings</h2>
+      <h2>Settings & Diagnostics</h2>
       <button class="icon-btn" data-close-modal="settingsModal">✕</button>
     </div>
     <div class="modal-body">
-      <label>API Endpoint (OpenAI-compatible)</label>
+      <label>API Endpoint (Optional — OpenAI compatible)</label>
       <input type="text" id="apiEndpoint" placeholder="https://api.openai.com/v1/chat/completions">
-      <label>API Key</label>
-      <input type="password" id="apiKey" placeholder="sk-... (leave empty for local mode)">
+      <label>API Key (Optional — leave empty for Local Self-Learning Mode)</label>
+      <input type="password" id="apiKey" placeholder="sk-... (optional)">
       <label>Model</label>
       <input type="text" id="apiModel" placeholder="gpt-4o-mini">
-      <label>CORS Proxy</label>
+      <label>CORS Proxy (for website learning)</label>
       <input type="text" id="corsProxy" placeholder="https://api.allorigins.win/raw?url=">
+      <div style="margin-top:14px;">
+        <button class="btn btn-primary" id="downloadStorageFromSettings">⬇️ Download Latest storage.html</button>
+      </div>
       <div class="diag-box" id="diagInfo">Loading...</div>
     </div>
     <div class="modal-footer">
@@ -402,6 +414,7 @@
   </div>
 </div>
 
+<!-- Source Modal -->
 <div class="modal-overlay" id="sourceModal">
   <div class="modal">
     <div class="modal-header">
@@ -412,9 +425,8 @@
       <textarea id="sourceEditor" spellcheck="false"></textarea>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-danger" id="resetSourceBtn">Reset to Original</button>
       <button class="btn" id="downloadSourceBtn">⬇️ Download HTML</button>
-      <button class="btn btn-primary" id="applySourceBtn">Apply & Reload</button>
+      <button class="btn btn-primary" id="applySourceBtn">Apply in This Session</button>
     </div>
   </div>
 </div>
@@ -423,9 +435,147 @@
 (function() {
   'use strict';
 
-  // ---------- Helpers ----------
-  var LS_KEY = 'aplusgpt_storage_v2';
-  var SELF_KEY = 'aplusgpt_source';
+  // ================= STORAGE LAYER (iframe storage.html + fallback) =================
+  var storage = null;
+  var storageMode = 'unknown';
+
+  function createFallbackStorage() {
+    var LS_KEY = 'aplusgpt_storage_v3';
+    var d = null;
+    function load() {
+      try {
+        var raw = localStorage.getItem(LS_KEY);
+        if (raw) d = JSON.parse(raw);
+      } catch(e) {}
+      if (!d) d = {
+        version: 3, createdAt: Date.now(),
+        memory: { facts: [], preferences: {} },
+        knowledge: [],
+        chats: [], currentId: '',
+        settings: {
+          endpoint: 'https://api.openai.com/v1/chat/completions',
+          apiKey: '', model: 'gpt-4o-mini',
+          corsProxy: 'https://api.allorigins.win/raw?url='
+        },
+        stats: {}
+      };
+      if (!d.knowledge) d.knowledge = [];
+      if (!d.memory) d.memory = { facts: [], preferences: {} };
+      if (!d.memory.facts) d.memory.facts = [];
+      if (!d.stats) d.stats = {};
+    }
+    function save() {
+      try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch(e) {}
+    }
+    load();
+    return {
+      init: function() { load(); return this; },
+      get: function(k) { return d[k]; },
+      set: function(k, v) { d[k] = v; save(); return v; },
+      getData: function() { return d; },
+      save: save,
+      bumpStat: function(s, b) {
+        d.stats[s] = (d.stats[s] || 0) + (b === undefined ? 1 : b); save();
+      },
+      rememberFact: function(k, v) {
+        var kn = String(k).toLowerCase().trim();
+        var e = d.memory.facts.find(function(f) { return f.key === kn; });
+        if (e) { e.value = v; e.ts = Date.now(); }
+        else d.memory.facts.push({ key: kn, value: v, ts: Date.now() });
+        save(); return true;
+      },
+      recallFact: function(k) {
+        var kn = String(k).toLowerCase().trim();
+        var f = d.memory.facts.find(function(f) { return f.key === kn; });
+        return f ? f.value : null;
+      },
+      forgetFact: function(k) {
+        var kn = String(k).toLowerCase().trim();
+        d.memory.facts = d.memory.facts.filter(function(f) { return f.key !== kn; });
+        save(); return true;
+      },
+      addKnowledge: function(topic, summary, sources, keywords, fullText) {
+        var norm = String(topic).toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+        var idx = d.knowledge.findIndex(function(x) { return x.normTopic === norm; });
+        var entry = {
+          id: 'kb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          topic: topic, normTopic: norm, summary: summary || '',
+          keywords: keywords || [],
+          sources: (sources || []).map(function(s) {
+            return { title: s.title || '', url: s.url || '', snippet: String(s.content || '').slice(0, 600) };
+          }),
+          fullText: String(fullText || '').slice(0, 6000),
+          learnedAt: Date.now(), updatedAt: Date.now()
+        };
+        if (idx >= 0) { entry.id = d.knowledge[idx].id; entry.learnedAt = d.knowledge[idx].learnedAt; d.knowledge[idx] = entry; }
+        else d.knowledge.push(entry);
+        d.stats.topicsLearned = d.knowledge.length;
+        d.stats.learnCount = (d.stats.learnCount || 0) + 1;
+        save(); return entry;
+      },
+      searchKnowledge: function(query) {
+        var q = String(query || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+        if (!q || !d.knowledge.length) return [];
+        var words = q.split(/\s+/).filter(function(w) { return w.length > 2; });
+        if (!words.length) words = q.split(/\s+/);
+        var scored = [];
+        d.knowledge.forEach(function(k) {
+          var score = 0;
+          var text = (k.topic + ' ' + k.summary + ' ' + (k.keywords || []).join(' ') + ' ' + (k.fullText || '')).toLowerCase();
+          words.forEach(function(w) {
+            if ((k.normTopic || '').indexOf(w) !== -1) score += 12;
+            var occ = text.split(w).length - 1;
+            if (occ > 0) score += Math.min(occ, 8);
+          });
+          if (q.length > 3 && (k.normTopic || '').indexOf(q) !== -1) score += 20;
+          if (score > 0) scored.push({ entry: k, score: score });
+        });
+        scored.sort(function(a, b) { return b.score - a.score; });
+        return scored.slice(0, 4).map(function(s) { return s.entry; });
+      },
+      getKnowledge: function() { return d.knowledge || []; },
+      downloadHTML: function() {
+        alert('Storage iframe load nahi hua. GitHub Pages pe storage.html rakho, ya Settings se Open Storage karo.');
+      },
+      downloadJSON: function() {
+        var blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'aplus-gpt-backup.json';
+        a.click();
+      },
+      reset: function() {
+        if (!confirm('Reset all data?')) return;
+        try { localStorage.removeItem(LS_KEY); } catch(e) {}
+        load(); save();
+      }
+    };
+  }
+
+  function loadStorageFromIframe() {
+    return new Promise(function(resolve) {
+      if (location.protocol === 'file:') {
+        resolve(null); return;
+      }
+      var iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;border:0;visibility:hidden;';
+      iframe.src = 'storage.html';
+      var done = false;
+      function finish(api) { if (done) return; done = true; resolve(api); }
+      iframe.onload = function() {
+        try {
+          var api = iframe.contentWindow && iframe.contentWindow.AplusStorage;
+          if (api) { if (api.init) api.init(); finish(api); }
+          else finish(null);
+        } catch(e) { finish(null); }
+      };
+      iframe.onerror = function() { finish(null); };
+      document.body.appendChild(iframe);
+      setTimeout(function() { finish(null); }, 4000);
+    });
+  }
+
+  // ================= HELPERS =================
+  var LS_KEY_FALLBACK = 'aplusgpt_storage_v3';
   function $(id) { return document.getElementById(id); }
   function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
   function escapeHtml(s) {
@@ -440,88 +590,171 @@
     console.error('[A+ GPT]', msg);
   }
 
-  // ---------- Storage ----------
-  var storage = {
-    data: null,
-    mode: 'unknown',
-    _load: function() {
-      try {
-        var raw = localStorage.getItem(LS_KEY);
-        if (raw) {
-          var parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object') {
-            this.data = parsed;
-            this.mode = 'saved';
-            return;
-          }
-        }
-      } catch(e) {
-        try { localStorage.removeItem(LS_KEY); } catch(e2) {}
-      }
-      try {
-        localStorage.setItem('__aplus_test_v2__', '1');
-        localStorage.removeItem('__aplus_test_v2__');
-        this.data = this._fresh();
-        this.mode = 'saved';
-        this._save();
-      } catch(e) {
-        this.data = this._fresh();
-        this.mode = 'memory';
-      }
-    },
-    _fresh: function() {
-      return {
-        version: 2, createdAt: Date.now(),
-        memory: { facts: [], learned: [], preferences: {} },
-        chats: [], currentId: '',
-        settings: {
-          endpoint: 'https://api.openai.com/v1/chat/completions',
-          apiKey: '', model: 'gpt-4o-mini',
-          corsProxy: 'https://api.allorigins.win/raw?url='
-        },
-        stats: {}
-      };
-    },
-    _save: function() {
-      if (this.mode === 'saved') {
-        try { localStorage.setItem(LS_KEY, JSON.stringify(this.data)); } catch(e) {}
-      }
-    },
-    get: function(k) { if (!this.data) this._load(); return this.data[k]; },
-    set: function(k, v) { if (!this.data) this._load(); this.data[k] = v; this._save(); return v; },
-    bumpStat: function(s, b) {
-      if (!this.data) this._load();
-      if (!this.data.stats) this.data.stats = {};
-      this.data.stats[s] = (this.data.stats[s] || 0) + (b === undefined ? 1 : b);
-      this._save();
-    },
-    rememberFact: function(k, v) {
-      if (!this.data) this._load();
-      if (!this.data.memory) this.data.memory = { facts: [], learned: [], preferences: {} };
-      var e = this.data.memory.facts.find(function(f) { return f.key === k; });
-      if (e) { e.value = v; e.ts = Date.now(); }
-      else this.data.memory.facts.push({ key: k, value: v, ts: Date.now() });
-      this._save();
-      return true;
-    },
-    recallFact: function(k) {
-      if (!this.data) this._load();
-      if (!this.data.memory || !this.data.memory.facts) return null;
-      var f = this.data.memory.facts.find(function(f) { return f.key === k; });
-      return f ? f.value : null;
-    },
-    learn: function(t, c) {
-      if (!this.data) this._load();
-      if (!this.data.memory) this.data.memory = { facts: [], learned: [], preferences: {} };
-      this.data.memory.learned.push({ topic: t, content: c, ts: Date.now() });
-      if (this.data.memory.learned.length > 1000) this.data.memory.learned = this.data.memory.learned.slice(-1000);
-      this._save();
-      return true;
-    }
-  };
-  storage._load();
+  // ================= COMMUNICATION ENGINE (Hinglish + English + Intent) =================
+  var HINGLISH_PHRASES = [
+    [/\bduniya\s*(me|mein|me)\s*kitne\s*desh(\s*hai|\s*hain)?\b/gi, 'how many countries in the world'],
+    [/\bduniya\s*(me|mein|me)\s*kitne\s*mahadeep\b/gi, 'how many continents in the world'],
+    [/\bbharat\s*(ki|ka)\s*rajdhani\b/gi, 'capital of India'],
+    [/\bhindustan\s*(ki|ka)\s*rajdhani\b/gi, 'capital of India'],
+    [/\bbharat\s*(ke|ka)\s*rastrapati\b/gi, 'president of India'],
+    [/\bbharat\s*(ke|ka)\s*pradhanmantri\b/gi, 'prime minister of India'],
+    [/\bsolar\s*system\s*kya\s*hai\b/gi, 'solar system'],
+    [/\bblack\s*hole\s*kya\s*hai\b/gi, 'black hole'],
+    [/\btaj\s*mahal\s*(ke\s*bare\s*(me|mein)|ke\s*baare\s*mein)\b/gi, 'Taj Mahal'],
+    [/\bpata\s*karo\b/gi, ''],
+    [/\bpata\s*kar\s*do\b/gi, ''],
+    [/\bbatao\b/gi, ''],
+    [/\bbata\s*do\b/gi, ''],
+    [/\bsamjhao\b/gi, ''],
+    [/\bke\s*bare\s*(me|mein)\b/gi, ''],
+    [/\bke\s*baare\s*mein\b/gi, ''],
+    [/\bis\s*website\s*se\s*seekho\b/gi, ''],
+    [/\bse\s*seekho\b/gi, ''],
+    [/\bsummary\s*do\b/gi, ''],
+    [/\bsaransh\s*do\b/gi, ''],
+    [/\bchhota\s*karo\b/gi, ''],
+    [/\bchhota\s*kar\s*do\b/gi, ''],
+    [/\bkya\s*hai\b/gi, 'what is'],
+    [/\bkaun\s*hai\b/gi, 'who is'],
+    [/\bkab\s*hua\b/gi, 'when'],
+    [/\bkahan\s*hai\b/gi, 'where is']
+  ];
 
-  // ---------- State ----------
+  var HINGLISH_WORDS = {
+    'duniya':'world','duniyan':'world','desh':'countries','deshon':'countries','mulkh':'countries',
+    'kitne':'how many','kitni':'how many','kitna':'how much',
+    'bharat':'India','hindustan':'India','rajdhani':'capital',
+    'rastrapati':'president','pradhanmantri':'prime minister',
+    'itihas':'history','vigyan':'science','bhugol':'geography','ganit':'mathematics',
+    'jantu':'animals','janwar':'animals','ped':'plants','paudhe':'plants',
+    'fal':'fruits','sabzi':'vegetables','pani':'water','hawa':'air',
+    'suraj':'sun','chand':'moon','chandrama':'moon','tara':'stars','sitare':'stars',
+    'prithvi':'earth','dharti':'earth','aakash':'sky','samudra':'ocean','sagar':'ocean',
+    'pahad':'mountain','parvat':'mountain','nadi':'river','nadiyan':'rivers',
+    'insan':'human','manav':'human','sharir':'body','dimaag':'brain','dil':'heart','khoon':'blood',
+    'bimari':'disease','bimariyan':'diseases','dawai':'medicine','dawa':'medicine',
+    'khana':'food','bhojan':'food','chai':'tea','doodh':'milk',
+    'computer':'computer','internet':'internet','mobile':'mobile phone','phone':'phone',
+    'gadi':'car','gaadi':'car','train':'train','hawai_jahaj':'airplane','jahaj':'ship',
+    'khel':'sports','khelon':'sports','cricket':'cricket','football':'football',
+    'film':'film','movie':'movie','gana':'song','kitab':'book','pustak':'book',
+    'school':'school','vidyalaya':'school','college':'college','university':'university',
+    'paisa':'money','paise':'money','bank':'bank','sarkar':'government',
+    'kanun':'law','adhikar':'rights','swatantrata':'independence','azadi':'independence',
+    'yudh':'war','shanti':'peace','dosti':'friendship','pyar':'love','parivar':'family',
+    'maa':'mother','mata':'mother','pita':'father','bhai':'brother','behen':'sister',
+    'dost':'friend','teacher':'teacher','shikshak':'teacher','doctor':'doctor',
+    'kisan':'farmer','majdoor':'worker','rajya':'state','shahar':'city','gaon':'village',
+    'bhasha':'language','sanskriti':'culture','tyohar':'festival','mandir':'temple',
+    'masjid':'mosque','gurdwara':'gurdwara','church':'church',
+    'bhai':'','yaar':'','please':'','plz':'','mujhe':'','mera':'','meri':'','mera':'',
+    'tum':'','tumhe':'','aap':'','kya':'','hai':'','hain':'','me':'','mein':'',
+    'par':'','se':'','ka':'','ki':'','ke':'','ko':'','aur':'','ek':'','bahut':'','thoda':'',
+    'karo':'','kar':'','kro':'','do':'','de':'','de_do':'','pata':'','about':'','tell':'','me':'','explain':''
+  };
+
+  function translateHinglishToEnglish(text) {
+    var t = String(text || '').toLowerCase().trim();
+    // First phrases
+    HINGLISH_PHRASES.forEach(function(pair) {
+      t = t.replace(pair[0], pair[1]);
+    });
+    // Then word by word
+    var words = t.split(/\s+/).map(function(w) {
+      var clean = w.replace(/[?!.,;:]+$/g, '');
+      var punct = w.match(/[?!.,;:]+$/) ? w.match(/[?!.,;:]+$/)[0] : '';
+      if (HINGLISH_WORDS[clean] !== undefined) {
+        return HINGLISH_WORDS[clean] + punct;
+      }
+      return w;
+    });
+    t = words.filter(function(w) { return w.trim() !== ''; }).join(' ');
+    t = t.replace(/\b(what is|who is|where is|when|how many|explain|tell me about)\s+\1+/gi, '$1');
+    t = t.replace(/\s+/g, ' ').trim();
+    return t;
+  }
+
+  // ================= EXTRACTIVE SUMMARIZER (No API Key) =================
+  var STOP_WORDS = {
+    'the':1,'is':1,'are':1,'was':1,'were':1,'be':1,'been':1,'being':1,'have':1,'has':1,'had':1,
+    'do':1,'does':1,'did':1,'a':1,'an':1,'and':1,'but':1,'if':1,'or':1,'because':1,'as':1,'until':1,
+    'while':1,'of':1,'at':1,'by':1,'for':1,'with':1,'about':1,'against':1,'between':1,'into':1,
+    'through':1,'during':1,'before':1,'after':1,'above':1,'below':1,'to':1,'from':1,'up':1,'down':1,
+    'in':1,'out':1,'on':1,'off':1,'over':1,'under':1,'again':1,'further':1,'then':1,'once':1,
+    'here':1,'there':1,'when':1,'where':1,'why':1,'how':1,'all':1,'any':1,'both':1,'each':1,
+    'few':1,'more':1,'most':1,'other':1,'some':1,'such':1,'no':1,'nor':1,'not':1,'only':1,'own':1,
+    'same':1,'so':1,'than':1,'too':1,'very':1,'can':1,'will':1,'just':1,'should':1,'now':1,
+    'this':1,'that':1,'these':1,'those':1,'it':1,'its':1,'they':1,'them':1,'their':1,'we':1,
+    'our':1,'you':1,'your':1,'he':1,'him':1,'his':1,'she':1,'her':1,'also':1,'which':1,'who':1,
+    'whom':1,'whose':1,'what':1,'may':1,'might':1,'must':1,'shall':1,'would':1,'could':1
+  };
+
+  function splitSentences(text) {
+    var clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    var raw = clean.match(/[^.!?]+[.!?]+/g);
+    if (!raw || !raw.length) {
+      raw = clean.split('\n').filter(function(l) { return l.trim().length > 20; });
+    }
+    return raw.map(function(s) { return s.trim(); }).filter(function(s) {
+      return s.length >= 30 && s.length <= 320;
+    });
+  }
+
+  function summarizeText(text, queryHint, maxSentences) {
+    var sentences = splitSentences(text);
+    if (!sentences.length) return String(text || '').slice(0, 400);
+    if (sentences.length <= 3) return sentences.join(' ');
+
+    var freq = {};
+    sentences.forEach(function(s) {
+      var words = s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
+      words.forEach(function(w) {
+        if (w.length < 3 || STOP_WORDS[w]) return;
+        freq[w] = (freq[w] || 0) + 1;
+      });
+    });
+
+    // Query hint boost
+    var hintWords = [];
+    if (queryHint) {
+      hintWords = String(queryHint).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
+        .filter(function(w) { return w.length > 2 && !STOP_WORDS[w]; });
+    }
+
+    var scored = sentences.map(function(s, idx) {
+      var words = s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+      var score = 0;
+      words.forEach(function(w) {
+        if (!STOP_WORDS[w] && freq[w]) score += freq[w];
+        if (hintWords.indexOf(w) !== -1) score += 6;
+      });
+      score = score / Math.sqrt(words.length || 1);
+      // Early sentences slightly higher
+      if (idx === 0) score *= 1.4;
+      if (idx === 1) score *= 1.15;
+      // Penalize sentences with too many numbers or weird chars
+      if (/\d{5,}/.test(s)) score *= 0.7;
+      return { idx: idx, sentence: s, score: score };
+    });
+
+    scored.sort(function(a, b) { return b.score - a.score; });
+    var topN = scored.slice(0, maxSentences || 4);
+    topN.sort(function(a, b) { return a.idx - b.idx; });
+    return topN.map(function(x) { return x.sentence; }).join(' ');
+  }
+
+  function extractKeywords(text) {
+    var words = String(text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
+    var freq = {};
+    words.forEach(function(w) {
+      if (w.length < 4 || STOP_WORDS[w]) return;
+      freq[w] = (freq[w] || 0) + 1;
+    });
+    return Object.keys(freq).sort(function(a, b) { return freq[b] - freq[a]; }).slice(0, 8);
+  }
+
+  // ================= STATE =================
   var state = {
     chats: [],
     currentId: null,
@@ -537,6 +770,7 @@
   var messagesEl, inputEl, sendBtn, chatListEl, attachBtn, fileInput;
 
   function saveState() {
+    if (!storage) return;
     try {
       storage.set('chats', state.chats);
       storage.set('currentId', state.currentId || '');
@@ -544,6 +778,7 @@
     } catch(e) {}
   }
   function loadState() {
+    if (!storage) return;
     try {
       var sc = storage.get('chats');
       if (Array.isArray(sc)) state.chats = sc;
@@ -557,13 +792,10 @@
   function currentChat() { return state.chats.find(function(c) { return c.id === state.currentId; }); }
   function createNewChat() {
     var chat = { id: uid(), title: 'New chat', messages: [], createdAt: Date.now() };
-    state.chats.unshift(chat);
-    state.currentId = chat.id;
-    saveState();
-    return chat;
+    state.chats.unshift(chat); state.currentId = chat.id; saveState(); return chat;
   }
 
-  // ---------- Markdown ----------
+  // ================= MARKDOWN & FILE MARKERS =================
   function renderMarkdown(text) {
     var codeBlocks = [];
     var html = String(text || '');
@@ -617,7 +849,7 @@
     } catch(e) { showError('Download failed: ' + e.message); }
   }
 
-  // ---------- Rendering ----------
+  // ================= RENDERING =================
   function renderChatList() {
     if (!chatListEl) chatListEl = $('chatList');
     if (!chatListEl) return;
@@ -649,7 +881,7 @@
 
   function renderResearchPanel(research) {
     if (!research) return '';
-    var html = '<div class="research-panel"><div class="research-header">🔍 Research</div>';
+    var html = '<div class="research-panel"><div class="research-header">🔍 Research & Learning</div>';
     if (research.status) html += '<div class="research-status">' + escapeHtml(research.status) + '</div>';
     if (research.sources && research.sources.length) {
       html += '<div class="research-sources">';
@@ -670,19 +902,22 @@
     var chat = currentChat();
     if (!chat) return;
     messagesEl.innerHTML = '';
+
     if (!chat.messages.length) {
       messagesEl.innerHTML =
-        '<div class="empty-state"><div class="icon">💬</div><h2>A+ GPT</h2>' +
-        '<p>Research, remember, chat — sab browser me.</p>' +
+        '<div class="empty-state"><div class="icon">💬</div><h2>A+ GPT — Self-Learning AI</h2>' +
+        '<p>Bina API key ke websites padhta hai, summary banata hai, aur khud seekhta hai!</p>' +
         '<div class="tips">' +
-        '<div>🌐 "research quantum computing" — Wikipedia pe research</div>' +
-        '<div>🔗 URL paste karo — fetch + analyze</div>' +
-        '<div>📎 File attach karo — modify + send back</div>' +
-        '<div>🧠 "remember my name is Raj" — yaad rakhega</div>' +
-        '<div>💬 "hello" ya "help" — basics</div>' +
+        '<div>🗣️ <b>"duniya me kitne desh hai"</b> — khud research + summary + save karega</div>' +
+        '<div>🌐 <b>"research black hole"</b> — Wikipedia se seekhega</div>' +
+        '<div>🔗 <b>"is website se seekho https://..."</b> — URL padhkar yaad rakhega</div>' +
+        '<div>📝 <b>"summary do"</b> (file/text ke saath) — extractive summary</div>' +
+        '<div>🧠 <b>"remember my name is Raj"</b> — memory me save karega</div>' +
+        '<div>💾 <b>"tumhe kya pata black hole ke bare me"</b> — storage.html se jawab dega</div>' +
         '</div></div>';
       return;
     }
+
     chat.messages.forEach(function(msg) {
       var el = document.createElement('div');
       el.className = 'msg ' + msg.role;
@@ -697,6 +932,7 @@
       var displayContent;
       if (msg.role === 'assistant') displayContent = renderMarkdown(stripFileMarkers(msg.content));
       else displayContent = escapeHtml(msg.content).replace(/\n/g, '<br>');
+
       var files = msg.role === 'assistant' ? parseFileMarkers(msg.content) : [];
       var fileButtonsHtml = '';
       if (files.length) {
@@ -706,10 +942,16 @@
           }).join('') + '</div>';
       }
       var researchHtml = msg.role === 'assistant' ? renderResearchPanel(msg.research) : '';
+      var savedBadge = (msg.role === 'assistant' && msg.savedTopic) ?
+        '<div><span class="knowledge-badge">💾 Saved to storage.html: ' + escapeHtml(msg.savedTopic) + '</span></div>' : '';
+
       el.innerHTML =
         '<div class="avatar">' + avatarText + '</div>' +
         '<div class="content">' + attachmentsHtml +
-        '<div>' + displayContent + '</div>' + researchHtml + fileButtonsHtml + '</div>';
+        '<div>' + displayContent + '</div>' +
+        savedBadge + researchHtml + fileButtonsHtml +
+        '</div>';
+
       el.querySelectorAll('.download-file-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
           var idx = parseInt(btn.getAttribute('data-file-idx'), 10);
@@ -756,7 +998,7 @@
     if (sb.classList.contains('hidden')) openSidebar(); else closeSidebar();
   }
 
-  // ---------- Files ----------
+  // ================= FILES =================
   function readAsDataURL(file) {
     return new Promise(function(resolve, reject) {
       var r = new FileReader();
@@ -781,7 +1023,7 @@
     renderAttachments(); updateSendState();
   }
 
-  // ---------- Web fetch ----------
+  // ================= WEB FETCH & WIKIPEDIA =================
   async function fetchUrl(url) {
     var proxy = state.settings.corsProxy || 'https://api.allorigins.win/raw?url=';
     try {
@@ -790,14 +1032,16 @@
       var html = await resp.text();
       var parser = new DOMParser();
       var doc = parser.parseFromString(html, 'text/html');
-      doc.querySelectorAll('script, style, nav, header, footer, aside, noscript').forEach(function(el) { el.remove(); });
+      doc.querySelectorAll('script, style, nav, header, footer, aside, noscript, iframe').forEach(function(el) { el.remove(); });
+      var title = doc.title || url;
       var text = doc.body ? (doc.body.innerText || doc.body.textContent || '') : html;
       text = text.replace(/\s+/g, ' ').trim();
-      return text.slice(0, 8000);
-    } catch (e) { return 'Error fetching URL: ' + e.message; }
+      return { title: title, url: url, content: text.slice(0, 10000) };
+    } catch (e) {
+      return { title: url, url: url, content: '', error: 'Error fetching URL: ' + e.message };
+    }
   }
 
-  // ---------- Wikipedia research ----------
   async function searchWikipedia(query) {
     try {
       var url = 'https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' +
@@ -817,278 +1061,482 @@
       return (page && page.extract) ? page.extract : '';
     } catch (e) { return ''; }
   }
-  function detectResearchQuery(msg) {
-    var text = (msg || '').trim(); var lower = text.toLowerCase();
-    if (/^research\s+(.+)/i.test(lower)) return lower.replace(/^research\s+/, '').trim();
-    if (/^search\s+(.+)/i.test(lower)) return lower.replace(/^search\s+/, '').trim();
-    var m1 = text.match(/^(what|who|where|when|why|how)\s+(is|are|was|were)\s+(.+?)\??$/i);
-    if (m1) return m1[3].trim();
-    var m2 = text.match(/^(explain|tell me about)\s+(.+?)\??$/i);
-    if (m2) return m2[2].trim();
-    return null;
+
+  // ================= INTENT PARSER =================
+  function parseIntent(rawText, attachments) {
+    var original = String(rawText || '').trim();
+    var lower = original.toLowerCase();
+
+    // 1. URL present + learn/seekho/padho/website
+    var urlMatch = original.match(/https?:\/\/[^\s]+/);
+    if (urlMatch && /(learn|seekh|padh|website|site|link|url|from)/i.test(lower)) {
+      return { type: 'learn_url', url: urlMatch[0].replace(/[.,;:!?)]+$/, ''), query: original };
+    }
+    if (urlMatch && !/^research\b/i.test(lower)) {
+      // If user just pastes a URL, treat as learn + summarize
+      return { type: 'learn_url', url: urlMatch[0].replace(/[.,;:!?)]+$/, ''), query: original };
+    }
+
+    // 2. Remember / Yaad rakho
+    var remMatch = original.match(/^(?:remember|note|yaad\s*rakho|yaad\s*rakhna|note\s*karo)\s+(?:that\s+|ki\s+)?(.+)/i);
+    if (remMatch) {
+      return { type: 'remember', text: remMatch[1].trim() };
+    }
+
+    // 3. Forget / Bhool jao
+    if (/^(?:forget|bhool\s*jao|delete\s*memory|memory\s*clear|clear\s*memory)\b/i.test(lower)) {
+      var fMatch = original.match(/^(?:forget|bhool\s*jao|delete\s*memory)\s+(.+)/i);
+      return { type: 'forget', key: fMatch ? fMatch[1].trim() : '' };
+    }
+
+    // 4. Summary command
+    if (/^(?:summary|summarize|saransh|chhota\s*karo|chhota\s*kar\s*do|short\s*summary)\b/i.test(lower) && (attachments.length || original.length > 15)) {
+      return { type: 'summarize', query: original };
+    }
+
+    // 5. Research explicit
+    var resMatch = original.match(/^(?:research|search|khoj|dhundho|pata\s*karo)\s+(.+)/i);
+    if (resMatch) {
+      return { type: 'research', query: resMatch[1].trim(), original: original };
+    }
+
+    // 6. Question / general knowledge query -> Research + Summary + Learn
+    if (attachments.length) {
+      return { type: 'file_op', query: original };
+    }
+    if (/^(hi|hello|hey|namaste|salam|yo|sup|good morning|good evening|good afternoon)\b/i.test(lower)) {
+      return { type: 'greet', query: original };
+    }
+    if (/^(thanks|thank you|thx|dhanyawad|shukriya)\b/i.test(lower)) {
+      return { type: 'thanks', query: original };
+    }
+    if (/^(help|what can you do|capabilities|features|kya kar sakte|kaise use)\b/i.test(lower)) {
+      return { type: 'help', query: original };
+    }
+    if (/who are you|your name|what are you|kaun ho|tum kaun/i.test(lower)) {
+      return { type: 'about', query: original };
+    }
+    if (/how are you|kaise ho|kya haal/i.test(lower)) {
+      return { type: 'howareyou', query: original };
+    }
+    if (/what.?time|current time|samay|kitne baje/i.test(lower)) {
+      return { type: 'time', query: original };
+    }
+    if (/what.?date|today.?date|aaj.?ki.?date/i.test(lower)) {
+      return { type: 'date', query: original };
+    }
+    if (/^[\d\s+\-*/().%^]+$/.test(original) && /[+\-*/^%]/.test(original)) {
+      return { type: 'math', query: original };
+    }
+
+    // 7. "tumhe kya pata X" / "what do you know about X" / "kya jante ho X" -> KB search first
+    var kbMatch = original.match(/(?:tumhe\s*kya\s*pata|kya\s*jante\s*ho|what\s*do\s*you\s*know\s*about|tumhe\s*kya\s*malum)\s*(.+)/i);
+    if (kbMatch) {
+      return { type: 'kb_query', query: kbMatch[1].trim(), original: original };
+    }
+
+    // 8. i am / call me
+    var nameMatch = original.match(/^(?:i\s*am|i'm|mera\s*naam)\s+(.+?)(?:\s+hai)?\.?$/i);
+    if (nameMatch) {
+      return { type: 'set_name', name: nameMatch[1].trim() };
+    }
+    var callMatch = original.match(/^call me\s+(.+?)\.?$/i);
+    if (callMatch) {
+      return { type: 'set_name', name: callMatch[1].trim() };
+    }
+
+    // 9. General question / statement -> try research + summary automatically
+    if (original.length > 2) {
+      return { type: 'research_or_chat', query: original, original: original };
+    }
+
+    return { type: 'unknown', query: original };
   }
 
-  // ---------- Responders ----------
-  async function localResponder(userMessage, attachments, urlContent, research) {
-    var text = (userMessage || '').toLowerCase().trim();
-    var memMatch = userMessage.match(/^(?:remember|note|learn)\s+(?:that\s+)?(.+)/i);
-    if (memMatch) {
-      var fact = memMatch[1].trim();
-      var isMatch = fact.match(/^(.+?)\s+is\s+(.+)$/i);
-      if (isMatch) {
-        var key = isMatch[1].trim().toLowerCase(); var val = isMatch[2].trim();
-        storage.rememberFact(key, val);
-        return '✅ Got it! I\'ll remember that **' + key + '** is **' + val + '**.';
-      }
-      storage.learn('fact', fact);
-      return '✅ Noted: "' + fact + '". I\'ll remember this.';
-    }
-    if (/^(what.{0,10}my|what.{0,10}the) (.+?)\??$/i.test(userMessage)) {
-      var qm = userMessage.match(/^(?:what.{0,10}my|what.{0,10}the)\s+(.+?)\??$/i);
-      if (qm) {
-        var qkey = qm[1].trim().toLowerCase();
-        var qval = storage.recallFact(qkey);
-        if (qval) return 'You told me **' + qkey + '** is **' + qval + '**.';
-      }
-    }
-    if (attachments && attachments.length) {
-      var att = attachments[0];
-      if (att.isText) {
-        if (/upper/i.test(text)) return 'Here\'s your file in uppercase:\n\n[FILE:' + att.name + ']\n' + att.content.toUpperCase() + '\n[/FILE]';
-        if (/lower/i.test(text)) return 'Here\'s your file in lowercase:\n\n[FILE:' + att.name + ']\n' + att.content.toLowerCase() + '\n[/FILE]';
-        if (/reverse/i.test(text)) return 'Here\'s your reversed file:\n\n[FILE:' + att.name + ']\n' + att.content.split('').reverse().join('') + '\n[/FILE]';
-        if (/word.?count|how many words/i.test(text)) {
-          var w = att.content.split(/\s+/).filter(Boolean).length;
-          return 'The file **' + att.name + '** has **' + w + '** words.';
-        }
-        if (/char|length/i.test(text)) return 'The file **' + att.name + '** has **' + att.content.length + '** characters.';
-      }
-      return 'I received **' + att.name + '** (' + att.size + ' bytes).\n\n**Local ops:**\n- "convert to uppercase"\n- "convert to lowercase"\n- "reverse"\n- "word count"\n- "character count"\n\n*API key add karo Settings me.*';
-    }
-    if (research && research.sources && research.sources.length) {
-      var resp = 'Main ne **' + research.sources.length + ' source' + (research.sources.length > 1 ? 's' : '') + '** research kiya:\n\n';
-      research.sources.forEach(function(s, i) {
-        resp += '**' + (i + 1) + '. ' + s.title + '**\n';
-        resp += (s.content || '').slice(0, 400) + (s.content && s.content.length > 400 ? '...' : '') + '\n\n';
-      });
-      resp += '---\n*Ye Wikipedia se hai. AI summary ke liye API key add karo.*';
-      return resp;
-    }
-    if (urlContent) return 'Main ne page fetch kiya:\n\n' + urlContent.slice(0, 1500) + (urlContent.length > 1500 ? '\n\n...' : '') + '\n\n*API key add karo.*';
-    if (/^(hi|hello|hey|namaste|salam|yo|sup|good morning|good evening|good afternoon)\b/i.test(text)) {
-      var nm = storage.recallFact('name');
-      return 'Hello' + (nm ? ' ' + nm : '') + '! 👋 Main **A+ GPT** hoon.\n\n' +
-        '🌐 **Research** — "research quantum computing"\n🔗 **URL fetch** — link paste karo\n' +
-        '📎 **Files** — attach karo, modify karke wapas dunga\n🧠 **Memory** — "remember X is Y"\n' +
-        '💬 **Help** — "help" type karo';
-    }
-    if (/^(thanks|thank you|thx|dhanyawad|shukriya)\b/i.test(text)) return 'You\'re welcome! 😊 Aur kuch chahiye?';
-    if (/what.?time|current time|samay|kitne baje/i.test(text)) return 'Abhi **' + new Date().toLocaleTimeString() + '** hai.';
-    if (/what.?date|today.?date|aaj.?ki.?date/i.test(text)) return 'Aaj **' + new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + '** hai.';
-    if (/^[\d\s+\-*/().%^]+$/.test(userMessage.trim()) && /[+\-*/^%]/.test(userMessage)) {
-      try {
-        var safeExpr = userMessage.replace(/\^/g, '**');
-        var result = Function('"use strict"; return (' + safeExpr + ')')();
-        return '**' + userMessage + '** = **' + result + '**';
-      } catch (e) {}
-    }
-    if (/^(help|what can you do|capabilities|features|kya kar sakte)/i.test(text)) {
-      return '**A+ GPT — Capabilities**\n\n' +
-        '🌐 **Research** — "research quantum computing" ya URL paste karo\n' +
-        '📎 **Files** — attach karo, transform karke wapas dunga\n' +
-        '🧠 **Memory** — "remember my name is Raj"\n' +
-        '💬 **Chat** — basic conversation\n\n' +
-        '⚙️ **Settings** me API key add karo for full AI.';
-    }
-    if (/who are you|your name|what are you|kaun ho/i.test(text)) {
-      return 'Main **A+ GPT** hoon — ek AI assistant jo browser me chalta hai.';
-    }
-    if (/how are you|kaise ho|kya haal/i.test(text)) return 'Main badhiya hoon! 😊 Aap kaise ho?';
-    if (/^(i am|i'm|mera naam)\s+(.+)/i.test(userMessage)) {
-      var nameMatch = userMessage.match(/^(?:i am|i'm|mera naam)\s+(.+?)(?:\s+hai)?\.?$/i);
-      if (nameMatch) {
-        var n = nameMatch[1].trim();
-        storage.rememberFact('name', n);
-        return 'Nice to meet you, **' + n + '**! Main yaad rakhunga.';
-      }
-    }
-    if (/^call me\s+(.+)/i.test(userMessage)) {
-      var cm = userMessage.match(/^call me\s+(.+?)\.?$/i);
-      if (cm) { storage.rememberFact('name', cm[1].trim()); return 'Theek hai, main aapko **' + cm[1].trim() + '** bulaunga.'; }
-    }
-    return 'Main **local mode** me hoon (API key nahi hai).\n\n' +
-      '**Try karo:**\n- "research ' + userMessage.slice(0, 30) + '" — Wikipedia pe dhundhunga\n' +
-      '- "help" — sab capabilities\n- "remember X is Y" — yaad rakhunga\n\n' +
-      '💡 Full AI ke liye **Settings** me API key add karo.';
-  }
+  // ================= LEARNING PIPELINE =================
+  async function learnFromWikipedia(query, assistantMsg, panelEl) {
+    // 1. Check KB first
+    var engQuery = translateHinglishToEnglish(query);
+    if (!engQuery) engQuery = query;
 
-  async function callAPI(userMessage, attachments, history, urlContent, research) {
-    var s = state.settings; var messages = [];
-    var sysPrompt = 'You are A+ GPT, a helpful AI in a single-file HTML app.\n\n' +
-      'To send a file back, use EXACT format:\n[FILE:filename.ext]\ncontent\n[/FILE]\n\n' +
-      'Be helpful, concise. Use markdown.';
-    messages.push({ role: 'system', content: sysPrompt });
-    history.forEach(function(m) {
-      if (m.role !== 'user' && m.role !== 'assistant') return;
-      var c = m.content;
-      if (m.role === 'user' && m.attachments && m.attachments.length) {
-        m.attachments.forEach(function(a) { if (a.preview) c += '\n\n[Previously attached: ' + a.name + ']\n' + a.preview; });
-      }
-      messages.push({ role: m.role, content: c });
-    });
-    var currentContent = userMessage || '';
-    if (attachments && attachments.length) {
-      currentContent += '\n\n--- Attached Files ---';
-      attachments.forEach(function(att) {
-        if (att.isText) currentContent += '\n\n[File: ' + att.name + ']\n' + att.content;
-        else currentContent += '\n\n[File: ' + att.name + '] (binary, ' + att.size + ' bytes)';
-      });
+    var kbHits = storage && storage.searchKnowledge ? storage.searchKnowledge(engQuery) : [];
+    if (!kbHits.length && engQuery !== query) {
+      kbHits = storage.searchKnowledge(query);
     }
-    if (urlContent) currentContent += '\n\n--- Fetched Web Content ---\n' + urlContent + '\n--- End ---';
-    if (research && research.sources && research.sources.length) {
-      currentContent += '\n\n--- Research Sources ---';
-      research.sources.forEach(function(src) { currentContent += '\n\n[Source: ' + src.title + ']\n' + (src.content || '').slice(0, 1500); });
-      currentContent += '\n--- End Research ---';
-    }
-    messages.push({ role: 'user', content: currentContent });
-    try {
-      var resp = await fetch(s.endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + s.apiKey },
-        body: JSON.stringify({ model: s.model, messages: messages, temperature: 0.7 })
-      });
-      if (!resp.ok) {
-        var errText = await resp.text();
-        return '⚠️ API Error (' + resp.status + '): ' + errText.slice(0, 200) + '\n\n*Local fallback:*\n\n' + await localResponder(userMessage, attachments, urlContent, research);
-      }
-      var data = await resp.json();
-      var reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      return reply || '*(empty response)*';
-    } catch (e) {
-      return '⚠️ API Error: ' + e.message + '\n\n*Local fallback:*\n\n' + await localResponder(userMessage, attachments, urlContent, research);
-    }
-  }
 
-  async function getAIResponse(userMessage, attachments, history, research) {
-    var urlMatch = userMessage.match(/https?:\/\/[^\s]+/);
-    var urlContent = null;
-    if (urlMatch) {
-      var url = urlMatch[0].replace(/[.,;:!?)]+$/, '');
-      urlContent = await fetchUrl(url);
-    }
-    if (state.settings.apiKey && state.settings.endpoint) {
-      return await callAPI(userMessage, attachments, history, urlContent, research);
-    }
-    return await localResponder(userMessage, attachments, urlContent, research);
-  }
+    if (kbHits && kbHits.length) {
+      var hit = kbHits[0];
+      var panel = {
+        query: hit.topic,
+        status: '💾 Found in storage.html knowledge base! (No need to re-fetch)',
+        sources: (hit.sources || []).map(function(s) { return { title: s.title || 'Saved Source', status: 'done' }; })
+      };
+      assistantMsg.research = panel;
+      updatePanel(panelEl, panel);
 
-  async function performResearch(query, assistantMsg, panelEl) {
-    assistantMsg.research = { query: query, sources: [], status: 'Searching Wikipedia for "' + query + '"...' };
+      var ans = '**' + hit.topic + '**\n\n' + (hit.summary || '');
+      ans += '\n\n*Source: Previously learned & saved in `storage.html`*';
+      assistantMsg.savedTopic = null; // already saved
+      return ans;
+    }
+
+    // 2. Fetch from Wikipedia
+    assistantMsg.research = {
+      query: engQuery,
+      status: 'Searching Wikipedia for "' + engQuery + '"...',
+      sources: []
+    };
     updatePanel(panelEl, assistantMsg.research);
-    try {
-      var results = await searchWikipedia(query);
-      if (!results.length) {
-        assistantMsg.research.status = 'No results found for "' + query + '"';
-        updatePanel(panelEl, assistantMsg.research); return;
-      }
-      assistantMsg.research.status = 'Found ' + results.length + ' articles — fetching...';
+
+    var results = await searchWikipedia(engQuery);
+    if (!results.length && engQuery !== query) {
+      // Retry with raw query
+      engQuery = query;
+      assistantMsg.research.query = engQuery;
+      assistantMsg.research.status = 'Searching Wikipedia for "' + engQuery + '"...';
       updatePanel(panelEl, assistantMsg.research);
-      var toFetch = results.slice(0, 3);
-      for (var i = 0; i < toFetch.length; i++) {
-        var r = toFetch[i];
-        var src = { title: r.title, status: 'fetching', content: '' };
-        assistantMsg.research.sources.push(src);
-        updatePanel(panelEl, assistantMsg.research);
-        var extract = await fetchWikipediaExtract(r.title);
-        src.content = extract; src.status = 'done';
-        updatePanel(panelEl, assistantMsg.research);
-      }
-      assistantMsg.research.status = '✅ Researched ' + assistantMsg.research.sources.length + ' sources';
+      results = await searchWikipedia(engQuery);
+    }
+
+    if (!results.length) {
+      assistantMsg.research.status = 'No Wikipedia results found for "' + engQuery + '"';
       updatePanel(panelEl, assistantMsg.research);
-    } catch (e) {
-      assistantMsg.research.status = '❌ ' + e.message;
+      return 'Bhai, mujhe Wikipedia par **"' + engQuery + '"** ka sahi article nahi mila.\n\nAap thoda simple topic English me likh ke try karo (jaise: `research solar system` ya `research India capital`).';
+    }
+
+    assistantMsg.research.status = 'Found ' + results.length + ' articles — fetching top 3...';
+    updatePanel(panelEl, assistantMsg.research);
+
+    var toFetch = results.slice(0, 3);
+    var sources = [];
+    var combinedText = '';
+    var mainTopic = engQuery;
+
+    for (var i = 0; i < toFetch.length; i++) {
+      var r = toFetch[i];
+      var src = { title: r.title, status: 'fetching', content: '', url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(r.title.replace(/\s+/g, '_')) };
+      assistantMsg.research.sources.push(src);
+      updatePanel(panelEl, assistantMsg.research);
+
+      var extract = await fetchWikipediaExtract(r.title);
+      src.content = extract;
+      src.status = 'done';
+      if (i === 0) mainTopic = r.title;
+      if (extract) {
+        combinedText += '\n\n' + extract;
+        sources.push({ title: r.title, url: src.url, content: extract });
+      }
       updatePanel(panelEl, assistantMsg.research);
     }
-  }
-  function updatePanel(panelEl, research) { if (!panelEl) return; panelEl.innerHTML = renderResearchPanel(research); }
 
-  // ---------- Send ----------
+    if (!combinedText.trim()) {
+      assistantMsg.research.status = 'Found articles but could not fetch text.';
+      updatePanel(panelEl, assistantMsg.research);
+      return 'Articles mile lekin text fetch nahi ho paya. Internet check karo.';
+    }
+
+    // 3. Summarize & Extract Keywords
+    var summary = summarizeText(combinedText, engQuery, 4);
+    var keywords = extractKeywords(combinedText);
+
+    // 4. Save to storage.html knowledge
+    var saved = null;
+    if (storage && storage.addKnowledge) {
+      saved = storage.addKnowledge(mainTopic, summary, sources, keywords, combinedText);
+      storage.bumpStat('researchCount');
+      assistantMsg.savedTopic = mainTopic;
+    }
+
+    assistantMsg.research.status = '✅ Researched & Learned (' + sources.length + ' sources) — Saved to storage.html';
+    updatePanel(panelEl, assistantMsg.research);
+
+    var reply = '**' + mainTopic + '**\n\n**📝 Summary:**\n' + summary;
+    if (keywords && keywords.length) {
+      reply += '\n\n**🔑 Keywords:** `' + keywords.join('`, `') + '`';
+    }
+    reply += '\n\n*Learn ho gaya aur `storage.html` me save kar diya! Jab chaaho "Download Latest storage.html" dabakar GitHub pe update kar sakte ho.*';
+    return reply;
+  }
+
+  async function learnFromUrl(url, assistantMsg, panelEl) {
+    assistantMsg.research = {
+      query: url,
+      status: 'Fetching website content...',
+      sources: [{ title: url, status: 'fetching', content: '' }]
+    };
+    updatePanel(panelEl, assistantMsg.research);
+
+    var res = await fetchUrl(url);
+    if (res.error || !res.content) {
+      assistantMsg.research.sources[0].status = 'error';
+      assistantMsg.research.status = '❌ ' + (res.error || 'Empty content');
+      updatePanel(panelEl, assistantMsg.research);
+      return 'Website fetch nahi ho payi: ' + (res.error || 'Empty page') + '\n\nKuch websites CORS block karti hain. Doosra URL try karo.';
+    }
+
+    var srcObj = { title: res.title || url, url: url, status: 'done', content: res.content };
+    assistantMsg.research.sources = [srcObj];
+    assistantMsg.research.status = '✅ Fetched ' + res.content.length + ' chars — summarizing...';
+    updatePanel(panelEl, assistantMsg.research);
+
+    var summary = summarizeText(res.content, '', 4);
+    var keywords = extractKeywords(res.content);
+    var topic = res.title || url;
+
+    var saved = null;
+    if (storage && storage.addKnowledge) {
+      saved = storage.addKnowledge(topic, summary, [{ title: res.title, url: url, content: res.content }], keywords, res.content);
+      storage.bumpStat('learnCount');
+      assistantMsg.savedTopic = topic;
+    }
+
+    assistantMsg.research.status = '✅ Website learned & saved to storage.html';
+    updatePanel(panelEl, assistantMsg.research);
+
+    var reply = '**📚 Website Learned: ' + topic + '**\n\n**📝 Summary:**\n' + summary;
+    if (keywords && keywords.length) {
+      reply += '\n\n**🔑 Keywords:** `' + keywords.join('`, `') + '`';
+    }
+    reply += '\n\n*Saved to `storage.html`! Ab is topic par bhi mujhse puch sakte ho.*';
+    return reply;
+  }
+
+  function updatePanel(panelEl, research) {
+    if (!panelEl) return;
+    panelEl.innerHTML = renderResearchPanel(research);
+  }
+
+  // ================= MAIN DISPATCHER =================
+  async function generateReply(userMessage, attachments, assistantMsg, panelEl) {
+    var intent = parseIntent(userMessage, attachments);
+    var chat = currentChat();
+
+    switch (intent.type) {
+      case 'learn_url':
+        return await learnFromUrl(intent.url, assistantMsg, panelEl);
+
+      case 'remember': {
+        var txt = intent.text;
+        var isMatch = txt.match(/^(.+?)\s+(?:is|hai|=)\s+(.+)$/i);
+        if (isMatch) {
+          var k = isMatch[1].trim(); var v = isMatch[2].trim();
+          storage.rememberFact(k, v);
+          return '✅ Yaad rakha! **' + k + '** = **' + v + '** (saved in memory & storage.html).';
+        }
+        storage.rememberFact('note_' + Date.now(), txt);
+        return '✅ Note kar liya: "' + txt + '".';
+      }
+
+      case 'forget': {
+        if (!intent.key || /all|sab/i.test(intent.key)) {
+          var facts = (storage.get('memory') && storage.get('memory').facts) || [];
+          facts.forEach(function(f) { storage.forgetFact(f.key); });
+          return '🧹 Memory ke saare facts bhula diye.';
+        }
+        storage.forgetFact(intent.key);
+        return '🧹 **' + intent.key + '** ko memory se hata diya.';
+      }
+
+      case 'kb_query': {
+        var engQ = translateHinglishToEnglish(intent.query) || intent.query;
+        var hits = storage.searchKnowledge(engQ);
+        if (!hits.length) hits = storage.searchKnowledge(intent.query);
+        if (hits.length) {
+          var h = hits[0];
+          assistantMsg.research = {
+            query: h.topic,
+            status: '💾 Retrieved from storage.html knowledge base',
+            sources: (h.sources || []).map(function(s) { return { title: s.title, status: 'done' }; })
+          };
+          updatePanel(panelEl, assistantMsg.research);
+          return '**' + h.topic + '**\n\n' + (h.summary || '') + '\n\n*Source: Learned & saved in `storage.html`.*';
+        }
+        // Not in KB -> research it now!
+        return await learnFromWikipedia(intent.query, assistantMsg, panelEl);
+      }
+
+      case 'summarize': {
+        var textToSum = '';
+        if (attachments && attachments.length && attachments[0].isText) {
+          textToSum = attachments[0].content;
+        } else {
+          textToSum = userMessage;
+        }
+        if (!textToSum || textToSum.length < 40) {
+          return 'Summary ke liye thoda lamba text ya file attach karo.';
+        }
+        var sum = summarizeText(textToSum, '', 4);
+        var kws = extractKeywords(textToSum);
+        return '**📝 Summary:**\n' + sum + (kws.length ? '\n\n**🔑 Keywords:** `' + kws.join('`, `') + '`' : '');
+      }
+
+      case 'file_op': {
+        var att = attachments[0];
+        var q = userMessage.toLowerCase();
+        if (att.isText) {
+          if (/upper/i.test(q)) return 'Uppercase file:\n\n[FILE:' + att.name + ']\n' + att.content.toUpperCase() + '\n[/FILE]';
+          if (/lower/i.test(q)) return 'Lowercase file:\n\n[FILE:' + att.name + ']\n' + att.content.toLowerCase() + '\n[/FILE]';
+          if (/reverse/i.test(q)) return 'Reversed file:\n\n[FILE:' + att.name + ']\n' + att.content.split('').reverse().join('') + '\n[/FILE]';
+          if (/summary|saransh|chhota|summarize/i.test(q)) {
+            var s = summarizeText(att.content, '', 4);
+            return '**Summary of ' + att.name + ':**\n' + s;
+          }
+          if (/word.?count|how many words|shabd/i.test(q)) {
+            var wc = att.content.split(/\s+/).filter(Boolean).length;
+            return '**' + att.name +** has **' + wc + '** words.';
+          }
+          if (/char|length|akshar/i.test(q)) {
+            return '**' + att.name + '** has **' + att.content.length + '** characters.';
+          }
+        }
+        return 'File **' + att.name + '** received (' + att.size + ' bytes).\nTry: "summary do", "uppercase", "lowercase", "reverse", "word count".';
+      }
+
+      case 'research':
+      case 'research_or_chat': {
+        var qText = intent.query;
+        var eng = translateHinglishToEnglish(qText);
+        // If purely greeting/chat already handled above, check if query looks like small talk
+        if (intent.type === 'research_or_chat' && /^(ok|hmm|acha|theek|nice|good|bad|haan|na|nahi)\b/i.test(qText.toLowerCase())) {
+          return 'Theek hai bhai! Kuch aur puchna ho to batao.';
+        }
+        return await learnFromWikipedia(qText, assistantMsg, panelEl);
+      }
+
+      case 'greet': {
+        var nm = storage.recallFact('name');
+        return 'Hello' + (nm ? ' ' + nm : '') + '! 👋 Main **A+ GPT** hoon.\n\n' +
+          'Mujhse aise pucho:\n' +
+          '- *"duniya me kitne desh hai"* — research + summary + save\n' +
+          '- *"is website se seekho https://..."* — website padhkar yaad rakhunga\n' +
+          '- *"remember my name is Raj"* — memory me save\n' +
+          '- *"help"* — saare features';
+      }
+      case 'thanks': return 'Welcome! 😊 Aur kuch seekhna hai?';
+      case 'help':
+        return '**A+ GPT (Self-Learning Local Mode)**\n\n' +
+          '🗣️ **Hinglish/English sawal** — "duniya me kitne desh hai", "bharat ki rajdhani"\n' +
+          '🔍 **Research** — "research black hole"\n' +
+          '🔗 **Website Learning** — "is website se seekho https://..."\n' +
+          '📝 **Summary** — "summary do" (text/file ke saath)\n' +
+          '🧠 **Memory** — "remember my name is Raj", "forget name"\n' +
+          '💾 **Knowledge Query** — "tumhe kya pata black hole"\n' +
+          '📎 **Files** — attach karo: "uppercase", "lowercase", "reverse", "summary do"\n' +
+          '🔄 **Sync** — Sidebar → Open Storage → "Download Latest storage.html" → GitHub pe replace karo';
+
+      case 'about': return 'Main **A+ GPT** hoon — ek self-learning browser AI jo bina API key ke websites padhta hai, summary banata hai, aur `storage.html` me yaad rakhta hai.';
+      case 'howareyou': return 'Main badhiya hoon! 😊 Aap batao kya seekhna hai?';
+      case 'time': return 'Abhi **' + new Date().toLocaleTimeString() + '** hai.';
+      case 'date': return 'Aaj **' + new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + '** hai.';
+      case 'math':
+        try {
+          var expr = userMessage.replace(/\^/g, '**');
+          var val = Function('"use strict"; return (' + expr + ')')();
+          return '**' + userMessage + '** = **' + val + '**';
+        } catch(e) { return 'Expression sahi nahi hai.'; }
+
+      case 'set_name':
+        storage.rememberFact('name', intent.name);
+        return 'Nice to meet you, **' + intent.name + '**! Main yaad rakhunga.';
+
+      default:
+        return 'Samajh nahi aaya bhai. **"help"** type karo ya seedha topic bolo (jaise *"research black hole"*).';
+    }
+  }
+
+  // ================= SEND MESSAGE =================
   async function sendMessage() {
     if (state.isSending) return;
     if (!inputEl) inputEl = $('input');
     if (!messagesEl) messagesEl = $('messages');
     var text = (inputEl && inputEl.value || '').trim();
     if (!text && !state.pendingAttachments.length) return;
+
     var chat = currentChat();
     if (!chat) chat = createNewChat();
+
     var savedAttachments = state.pendingAttachments.map(function(a) {
       return { name: a.name, size: a.size, type: a.type, isText: a.isText, preview: a.isText ? a.content.slice(0, 1000) : undefined };
     });
     chat.messages.push({ role: 'user', content: text || '(file attached)', attachments: savedAttachments });
     if (chat.title === 'New chat' && text) chat.title = text.slice(0, 40) + (text.length > 40 ? '…' : '');
+
     var attachments = state.pendingAttachments.slice();
-    state.pendingAttachments = []; renderAttachments();
+    state.pendingAttachments = [];
+    renderAttachments();
     if (inputEl) { inputEl.value = ''; inputEl.style.height = 'auto'; }
-    state.isSending = true; updateSendState();
-    var assistantMsg = { role: 'assistant', content: '', research: null };
+
+    state.isSending = true;
+    updateSendState();
+
+    var assistantMsg = { role: 'assistant', content: '', research: null, savedTopic: null };
     chat.messages.push(assistantMsg);
     renderMessages(); renderChatList(); saveState();
+
     var msgEls = messagesEl ? messagesEl.querySelectorAll('.msg') : [];
     var lastMsgEl = msgEls[msgEls.length - 1];
     var contentEl = lastMsgEl ? lastMsgEl.querySelector('.content') : null;
+
+    var panelEl = null;
     if (contentEl) {
       var typingDiv = document.createElement('div');
       typingDiv.className = 'typing';
       typingDiv.innerHTML = '<span></span><span></span><span></span>';
-      contentEl.innerHTML = ''; contentEl.appendChild(typingDiv);
+      contentEl.innerHTML = '';
+      contentEl.appendChild(typingDiv);
     }
-    var researchQuery = detectResearchQuery(text);
-    var panelEl = null;
-    if (researchQuery && contentEl) {
+
+    // Create live research panel slot
+    if (contentEl) {
       panelEl = document.createElement('div');
       contentEl.appendChild(panelEl);
-      await performResearch(researchQuery, assistantMsg, panelEl);
-      if (contentEl) {
-        var t2 = document.createElement('div');
-        t2.className = 'typing';
-        t2.innerHTML = '<span></span><span></span><span></span>';
-        contentEl.appendChild(t2);
-      }
     }
+
     try {
-      var history = chat.messages.slice(0, -2);
-      var response = await getAIResponse(text, attachments, history, assistantMsg.research);
-      assistantMsg.content = response;
-      try {
+      var reply = await generateReply(text, attachments, assistantMsg, panelEl);
+      assistantMsg.content = reply;
+      if (storage && storage.bumpStat) {
         storage.bumpStat('messagesTotal');
-        if (assistantMsg.research && assistantMsg.research.sources.length) storage.bumpStat('researchCount');
-      } catch(e) {}
-    } catch (e) { assistantMsg.content = '⚠️ Error: ' + e.message; }
-    saveState(); renderMessages();
-    state.isSending = false; updateSendState();
+      }
+    } catch (e) {
+      assistantMsg.content = '⚠️ Error: ' + e.message;
+      showError(e.message);
+    }
+
+    saveState();
+    renderMessages();
+    state.isSending = false;
+    updateSendState();
     if (!isMobile() && inputEl) inputEl.focus();
   }
 
-  // ---------- Diagnostics ----------
+  // ================= DIAGNOSTICS & UI ACTIONS =================
   function getDiagnostics() {
     var lines = [];
     lines.push('<b>Protocol:</b> ' + location.protocol);
-    lines.push('<b>Storage:</b> ' + storage.mode);
+    lines.push('<b>Storage Mode:</b> ' + storageMode);
+    lines.push('<b>Knowledge Topics:</b> ' + ((storage && storage.getKnowledge) ? storage.getKnowledge().length : 0));
     lines.push('<b>Chats:</b> ' + state.chats.length);
     lines.push('<b>Messages:</b> ' + state.chats.reduce(function(a, c) { return a + (c.messages ? c.messages.length : 0); }, 0));
-    try {
-      var raw = localStorage.getItem(LS_KEY) || '';
-      lines.push('<b>Data size:</b> ' + Math.round(raw.length / 1024) + ' KB');
-    } catch(e) {}
     return lines.join('<br>');
   }
   function setStorageBadge() {
     var b = $('storageBadge'); if (!b) return;
-    if (storage.mode === 'saved') { b.textContent = 'saved'; b.className = 'storage-badge ok'; b.title = 'Data persists'; }
-    else if (storage.mode === 'memory') { b.textContent = 'memory'; b.className = 'storage-badge error'; b.title = 'Data will NOT persist'; }
+    if (storageMode === 'iframe') {
+      b.textContent = 'storage.html';
+      b.className = 'storage-badge ok';
+      b.title = 'Connected to storage.html engine';
+    } else if (storageMode === 'fallback') {
+      b.textContent = 'saved (local)';
+      b.className = 'storage-badge ok';
+      b.title = 'Using direct localStorage fallback';
+    } else {
+      b.textContent = 'memory';
+      b.className = 'storage-badge error';
+      b.title = 'Storage unavailable';
+    }
   }
 
-  // ---------- Event delegation ----------
   function bindAllEvents() {
     messagesEl = $('messages');
     inputEl = $('input');
@@ -1104,6 +1552,7 @@
         if (id === 'sendBtn') { e.preventDefault(); sendMessage(); return; }
         if (id === 'toggleSidebar') { e.preventDefault(); toggleSidebar(); return; }
         if (id === 'closeSidebar') { e.preventDefault(); closeSidebar(); return; }
+        if (id === 'sidebar-backdrop') { closeSidebar(); return; }
         if (id === 'newChatBtn') {
           e.preventDefault();
           createNewChat(); renderChatList(); renderMessages();
@@ -1133,12 +1582,23 @@
           if ($('settingsModal')) $('settingsModal').classList.remove('show');
           return;
         }
+        if (id === 'downloadStorageFromSettings') {
+          e.preventDefault();
+          if (storage && storage.downloadHTML) storage.downloadHTML();
+          return;
+        }
         if (id === 'exportBtn') {
           e.preventDefault();
           var chat = currentChat();
           if (!chat || !chat.messages.length) { alert('No messages to export.'); return; }
           var text = chat.messages.map(function(m) { return '[' + m.role.toUpperCase() + ']\n' + m.content + '\n'; }).join('\n---\n\n');
           downloadFile('aplusgpt-chat-' + chat.id + '.txt', text);
+          if (isMobile()) closeSidebar();
+          return;
+        }
+        if (id === 'storageBtn') {
+          e.preventDefault();
+          window.open('storage.html', '_blank');
           if (isMobile()) closeSidebar();
           return;
         }
@@ -1152,28 +1612,17 @@
         if (id === 'applySourceBtn') {
           e.preventDefault();
           var newSource = $('sourceEditor') ? $('sourceEditor').value : '';
-          if (!newSource || newSource.length < 100) { if (!confirm('Source looks empty. Continue?')) return; }
+          if (!newSource || newSource.length < 100) { alert('Source khali hai.'); return; }
+          // Apply only in sessionStorage so next reload doesn't permanently brick
           try {
-            localStorage.setItem(SELF_KEY, newSource);
-            sessionStorage.setItem('aplusgpt_applying', '1');
+            sessionStorage.setItem('aplusgpt_source_session', newSource);
             document.open(); document.write(newSource); document.close();
           } catch (err) { alert('Apply failed: ' + err.message); }
           return;
         }
         if (id === 'downloadSourceBtn') {
           e.preventDefault();
-          if ($('sourceEditor')) downloadFile('aplus-gpt.html', $('sourceEditor').value);
-          return;
-        }
-        if (id === 'resetSourceBtn') {
-          e.preventDefault();
-          if (!confirm('Reset to original source?')) return;
-          try { localStorage.removeItem(SELF_KEY); } catch(err) {}
-          location.reload();
-          return;
-        }
-        if (id === 'sidebar-backdrop') {
-          closeSidebar();
+          if ($('sourceEditor')) downloadFile('index.html', $('sourceEditor').value);
           return;
         }
         if (t.getAttribute && t.getAttribute('data-close-modal')) {
@@ -1193,7 +1642,7 @@
     if (inputEl) {
       inputEl.addEventListener('input', function() {
         inputEl.style.height = 'auto';
-        inputEl.style.height = Math.min(inputEl.scrollHeight, 200) + 'px';
+        inputEl.style.height = Math.min(inputEl.scrollHeight, 160) + 'px';
         updateSendState();
       });
       inputEl.addEventListener('keydown', function(e) {
@@ -1205,7 +1654,6 @@
         await handleFiles(Array.from(e.target.files)); fileInput.value = '';
       });
     }
-
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape') {
         document.querySelectorAll('.modal-overlay.show').forEach(function(m) { m.classList.remove('show'); });
@@ -1213,24 +1661,31 @@
     });
   }
 
-  // ---------- Boot ----------
-  function boot() {
+  // ================= BOOT =================
+  async function boot() {
     try {
       bindAllEvents();
+      var iframeApi = await loadStorageFromIframe();
+      if (iframeApi) {
+        storage = iframeApi;
+        storageMode = 'iframe';
+      } else {
+        storage = createFallbackStorage();
+        storageMode = 'fallback';
+      }
+      setStorageBadge();
       loadState();
       if (!state.chats.length) createNewChat();
       if (!state.currentId || !state.chats.find(function(c) { return c.id === state.currentId; })) {
         state.currentId = state.chats[0].id;
       }
-      setStorageBadge();
       renderChatList();
       renderMessages();
       saveState();
       if (!isMobile() && inputEl) inputEl.focus();
-      console.log('[A+ GPT] Booted. Storage:', storage.mode);
+      console.log('[A+ GPT] Booted. Storage mode:', storageMode);
     } catch(e) {
       showError('Boot error: ' + e.message);
-      console.error('[A+ GPT BOOT]', e);
     }
   }
 
