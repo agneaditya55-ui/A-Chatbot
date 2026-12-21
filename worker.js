@@ -1,4 +1,4 @@
-const VERSION = "1.4.3";
+const VERSION = "1.5.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -141,24 +141,95 @@ function safeUrl(raw) {
 }
 
 /* ================================
-   AUTO CODE POST-PROCESSOR
+   SMART CODE SANITIZER & POST-PROCESSOR
 ================================ */
+
+function sanitizeCodeBlock(code) {
+  if (!code) return code;
+  let fixed = String(code);
+
+  // 1. Remove markdown artifacts / labels inside code
+  fixed = fixed.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
+  fixed = fixed.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
+
+  // 2. Fix broken comment starts like "/" or " * " at top of file
+  fixed = fixed.replace(/^\s*\/\s*\n/gm, "/*\n");
+  fixed = fixed.replace(/^\s*\*\s+/gm, " * ");
+
+  // 3. Remove garbage '*' between Type keyword and variable/class name
+  const typeKeywords = "public|private|protected|static|final|abstract|class|interface|enum|int|double|float|long|boolean|char|byte|short|void|String|var|Object";
+  fixed = fixed.replace(new RegExp(`(\\b(?:${typeKeywords}))\\s+\\*\\s+(?=[A-Za-z_])`, "g"), "$1 ");
+
+  // 4. Remove garbage '*' after import/package
+  fixed = fixed.replace(/\b(import|package)\s+\*\s+/g, "$1 ");
+
+  // 5. Remove garbage '*' after array brackets or generic brackets
+  fixed = fixed.replace(/(\]|>)\s+\*\s+(?=[A-Za-z_])/g, "$1 ");
+
+  // 6. Remove garbage '*' in "String[]  args" style if any
+  fixed = fixed.replace(/\b(String\s*\[\s*\])\s*\*\s*/g, "$1 ");
+
+  // 7. Insert missing '*' between number and Math.*
+  fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+Math\./g, "$1 * Math.");
+
+  // 8. Insert missing '*' between number and variable/identifier (multi-pass)
+  // Protect method declarations / keywords from getting '*'
+  const protectWords = new Set([
+    "return","if","else","for","while","do","new","public","private","protected","static","final",
+    "abstract","class","interface","enum","extends","implements","package","import","try","catch",
+    "finally","throw","throws","switch","case","default","break","continue","int","double","float",
+    "long","boolean","char","byte","short","void","String","System","Math","true","false","null",
+    "this","super","instanceof","synchronized","volatile","transient","native","strictfp","assert"
+  ]);
+
+  // Fix number followed by identifier
+  fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+(?=[A-Za-z_][A-Za-z0-9_]*\b)/g, (m, num, offset, str) => {
+    const rest = str.slice(offset + m.length);
+    const nextWord = (rest.match(/^[A-Za-z_]\w*/) || [""])[0];
+    if (protectWords.has(nextWord)) return m;
+    return num + " * ";
+  });
+
+  // Fix identifier followed by identifier (e.g., "x x", "h00 h11", "dfdx h11")
+  // Careful: don't touch "public static", "int maxIter", "String args", etc.
+  const kwRegex = Array.from(protectWords).join("|");
+  let prev;
+  let passes = 0;
+  do {
+    prev = fixed;
+    fixed = fixed.replace(
+      new RegExp(`\\b([A-Za-z_]\\w*)\\s+(?=[A-Za-z_]\\w*\\b)(?!(?:${kwRegex})\\b)`, "g"),
+      (m, w1, offset, str) => {
+        const rest = str.slice(offset + m.length);
+        const nextWord = (rest.match(/^[A-Za-z_]\w*/) || [""])[0];
+        if (protectWords.has(w1) || protectWords.has(nextWord)) return m;
+        return w1 + " * ";
+      }
+    );
+    passes++;
+  } while (fixed !== prev && passes < 4);
+
+  // 9. Fix array access adjacency: "] [" or "] identifier"
+  fixed = fixed.replace(/(\])\s+(?=[A-Za-z_]\w*|\[)/g, "$1 * ");
+
+  // 10. Fix ") identifier" / ") number" / ") ("
+  fixed = fixed.replace(/(\))\s+(?=[A-Za-z0-9_(])/g, "$1 * ");
+
+  // 11. Clean up any double operators like "* *" or "+ *"
+  fixed = fixed.replace(/\*\s*\*/g, "*");
+  fixed = fixed.replace(/([+\-/])\s*\*/g, "$1 ");
+
+  // 12. Remove accidental `*` right before semicolon or closing paren
+  fixed = fixed.replace(/\*\s*;/g, ";");
+  fixed = fixed.replace(/\*\s*\)/g, ")");
+
+  return fixed;
+}
 
 function fixCodeMultiplication(text) {
   if (!text) return text;
   return text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
-    let fixed = code;
-    fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+Math\.pow/g, "$1 * Math.pow");
-    fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+(?=[a-zA-Z_][a-zA-Z0-9_]*\b)/g, (m, num, offset, str) => {
-      const nextWord = str.slice(offset + m.length).match(/^[a-zA-Z_]\w*/)?.[0];
-      const keywords = ["return","if","else","for","while","new","public","private","static","class","int","double","float","long","boolean","void","enum","String","System","Math","true","false","null"];
-      if (keywords.includes(nextWord)) return m;
-      return num + " * ";
-    });
-    const kw = "return|if|else|for|while|new|public|private|static|class|int|double|float|long|boolean|void|enum|String|System|Math|true|false|null|break|continue|switch|case|default|try|catch|finally|throw|throws|extends|implements|package|import";
-    fixed = fixed.replace(new RegExp(`\\b([a-zA-Z_]\\w*)\\s+(?=[a-zA-Z_]\\w*\\b)(?!(?:${kw})\\b)`, "g"), "$1 * ");
-    fixed = fixed.replace(/(\])\s+(?=[a-zA-Z_]\w*|\[)/g, "$1 * ");
-    fixed = fixed.replace(/(\))\s+(?=[a-zA-Z0-9_(])/g, "$1 * ");
+    const fixed = sanitizeCodeBlock(code);
     return "```" + lang + "\n" + fixed + "```";
   });
 }
@@ -218,7 +289,7 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
 }
 
 /* ================================
-   CODE EXECUTION — PISTON + LIVE WANDBOX
+   CODE EXECUTION — 3 LEVEL FALLBACK (PISTON -> WANDBOX -> JUDGE0)
 ================================ */
 
 async function executeCodePiston(language, code) {
@@ -242,7 +313,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.4.3"
+        "User-Agent": "APlusGPT-Worker/1.5.0"
       },
       body: JSON.stringify({
         language: target.language,
@@ -251,7 +322,7 @@ async function executeCodePiston(language, code) {
       })
     });
 
-    if (resp.status === 401 || resp.status === 403 || !resp.ok) {
+    if (!resp.ok) {
       return await executeCodeWandbox(language, code);
     }
 
@@ -276,21 +347,25 @@ async function executeCodePiston(language, code) {
 
 async function executeCodeWandbox(language, code) {
   const lang = String(language || "").toLowerCase();
+  let finalCode = String(code || "");
+
+  if (lang === "java") {
+    // Wandbox expects prog.java. Remove 'public' from class declaration.
+    finalCode = finalCode.replace(/\bpublic\s+class\s+([A-Za-z_]\w*)/g, "class $1");
+  }
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.4.3" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.5.0" }
     });
-    if (!listResp.ok) {
-      return { stdout: "", stderr: `Wandbox list fetch failed (HTTP ${listResp.status})`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
-    }
+    if (!listResp.ok) return await executeCodeJudge0(language, code);
 
     const compilers = await listResp.json();
 
     const matchers = {
-      "java": (c) => /openjdk/i.test(c.name) || /java/i.test(c.language || ""),
-      "python": (c) => /cpython/i.test(c.name) || /python/i.test(c.language || ""),
-      "py": (c) => /cpython/i.test(c.name) || /python/i.test(c.language || ""),
+      "java": (c) => /openjdk/i.test(c.name),
+      "python": (c) => /cpython/i.test(c.name),
+      "py": (c) => /cpython/i.test(c.name),
       "javascript": (c) => /nodejs/i.test(c.name),
       "js": (c) => /nodejs/i.test(c.name),
       "c": (c) => /^gcc.*\bc\b/i.test(c.name) || /^gcc-head-c$/i.test(c.name),
@@ -299,27 +374,17 @@ async function executeCodeWandbox(language, code) {
     };
 
     const matcher = matchers[lang];
-    if (!matcher) {
-      return { stdout: "", stderr: `Unsupported Wandbox language: ${lang}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
-    }
+    if (!matcher) return await executeCodeJudge0(language, code);
 
     const picked = compilers.find(matcher);
-    if (!picked) {
-      return { stdout: "", stderr: `No Wandbox compiler found for: ${lang}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
-    }
-
-    // JAVA FIX: Wandbox saves file as prog.java. Remove 'public' from class declarations.
-    let finalCode = String(code || "");
-    if (lang === "java") {
-      finalCode = finalCode.replace(/\bpublic\s+class\s+([A-Za-z_]\w*)/g, "class $1");
-    }
+    if (!picked) return await executeCodeJudge0(language, code);
 
     const resp = await fetch("https://wandbox.org/api/compile.json", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.4.3"
+        "User-Agent": "APlusGPT-Worker/1.5.0"
       },
       body: JSON.stringify({
         compiler: picked.name,
@@ -330,23 +395,77 @@ async function executeCodeWandbox(language, code) {
     });
 
     if (!resp.ok) {
-      const errText = await resp.text();
-      return { stdout: "", stderr: `Wandbox error (HTTP ${resp.status}): ${errText.slice(0, 300)}`, exitCode: -1, language: lang, version: picked.name, engine: "wandbox" };
+      return await executeCodeJudge0(language, code);
     }
 
     const data = await resp.json();
     const statusNum = Number(data.status || 0);
 
+    // If Wandbox OCI runtime failure or unknown error, fallback to Judge0
+    const stderr = data.program_error || data.compiler_error || data.compiler_message || "";
+    if (/Resource temporarily unavailable|OCI runtime|crun/i.test(stderr)) {
+      return await executeCodeJudge0(language, code);
+    }
+
     return {
       stdout: data.program_output || "",
-      stderr: data.program_error || data.compiler_error || data.compiler_message || "",
+      stderr,
       exitCode: statusNum,
       language: lang,
       version: picked.name,
       engine: "wandbox"
     };
   } catch (err) {
-    return { stdout: "", stderr: `Wandbox execution error: ${err.message}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
+    return await executeCodeJudge0(language, code);
+  }
+}
+
+async function executeCodeJudge0(language, code) {
+  const lang = String(language || "").toLowerCase();
+  const langMap = {
+    "java": 62,
+    "python": 71,
+    "py": 71,
+    "javascript": 63,
+    "js": 63,
+    "c": 50,
+    "cpp": 54,
+    "c++": 54
+  };
+  const langId = langMap[lang];
+  if (!langId) {
+    return { stdout: "", stderr: `Unsupported language for Judge0: ${lang}`, exitCode: -1, language: lang, version: "Judge0 CE", engine: "judge0" };
+  }
+
+  try {
+    const resp = await fetch("https://ce.judge0.com/submissions?wait=true", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({
+        language_id: langId,
+        source_code: String(code || ""),
+        stdin: ""
+      })
+    });
+
+    if (!resp.ok) {
+      return { stdout: "", stderr: `Judge0 error (HTTP ${resp.status})`, exitCode: -1, language: lang, version: "Judge0 CE", engine: "judge0" };
+    }
+
+    const data = await resp.json();
+    const statusDesc = data?.status?.description || "";
+    const isCompileErr = /Compilation Error/i.test(statusDesc);
+
+    return {
+      stdout: data.stdout || "",
+      stderr: isCompileErr ? (data.compile_output || data.stderr || "") : (data.stderr || data.compile_output || ""),
+      exitCode: isCompileErr ? 1 : (data.exit_code ?? -1),
+      language: lang,
+      version: "Judge0 CE",
+      engine: "judge0"
+    };
+  } catch (err) {
+    return { stdout: "", stderr: `Judge0 execution error: ${err.message}`, exitCode: -1, language: lang, version: "Judge0 CE", engine: "judge0" };
   }
 }
 
@@ -357,7 +476,7 @@ async function executeCodeWandbox(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.4.3", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: { "user-agent": "APlusGPT-Agent/1.5.0", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
@@ -375,7 +494,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.4.3", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.5.0", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -643,26 +762,30 @@ function detectIntent(message) {
 
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.4.3), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.5.0), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
-1. UNIVERSAL VERIFICATION: Never assume correctness. Double-check calculations/edge cases. If not executed, state [UNVERIFIED].
-2. ZERO-TRUNCATION: Complete deliverables only. Split into Part 1/N, Part 2/N if long. Never use "..." to skip code/steps.
-3. EDGE-CASE SANITIZATION: Check zero/negative/overflow/NaN/Infinity/invalid inputs.
-4. EXPLICIT REPRESENTATION: In code, every multiplication must have explicit "*" (e.g., 2 * x, H[0][0] * H[1][1]). No implicit multiplication.
+1. UNIVERSAL VERIFICATION: Never assume correctness. Double-check calculations, edge cases, compilation syntax. If not executed, state [UNVERIFIED].
+2. ZERO-TRUNCATION: Complete deliverables only. Split into Part 1/N, Part 2/N if long. Never skip required code with "...".
+3. EDGE-CASE SANITIZATION: Handle zero, negative, overflow, NaN/Infinity, invalid inputs explicitly.
+4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python:
+   - EVERY multiplication MUST use explicit "*" (e.g., 4.0 * x * x * x, 12.0 * x * x, h00 * h11).
+   - NEVER write implicit multiplication like "4.0 x x x" or "h00 h11".
+   - NEVER put "*" before variable names or type keywords (Java has no pointers). Write "double x", NOT "double * x". Write "public class Foo", NOT "public class * Foo". Write "int maxIter", NOT "int * maxIter".
+   - NEVER put "*" after "import", "package", or array brackets.
 5. GROUNDED HONESTY: Never fake success, execution, precision, or sources. Distinguish D1 knowledge (with exact ID) vs browser local vs model knowledge.
 
 MANDATORY 4-STEP PIPELINE:
 1. PLAN: Decompose task and list requirements.
-2. SOLVE: Work step-by-step with explicit code/math.
-3. SELF-AUDIT: Verify completeness, explicit "*", edge cases, no truncation, honest claims.
+2. SOLVE: Work step-by-step with explicit, compile-ready code/math.
+3. SELF-AUDIT: Mentally compile the code. Verify explicit "*", balanced braces, no garbage "*", all edge cases handled, no truncation.
 4. DELIVER: Complete final output, or declare "INCOMPLETE — Reason: ...".
 
 COMMANDS:
-- /research <topic>: Wikipedia research
+- /research <topic>: Wikipedia research with sources
 - /learn <url or topic>: Read & prepare study notes
 - /analyze: Analyze attached text file
-- /execute <lang> <code>: Real execution via Piston/Wandbox
+- /execute <lang> <code>: Real execution via Piston/Wandbox/Judge0
 
 RETRIEVED KNOWLEDGE CONTEXT:
 ${context || "(No matching saved knowledge was found.)"}
@@ -698,10 +821,25 @@ async function handleTask(req, env, body) {
 
   if (intent.type === "execute") {
     let lang = body.language || "js";
-    let code = body.code || intent.raw;
+    let rawCode = body.code || intent.raw;
+
+    // Extract language prefix if present in raw command
     const match = intent.raw.match(/^(js|javascript|py|python|java|c|cpp|c\+\+)\s+([\s\S]+)$/i);
-    if (match) { lang = match[1]; code = match[2]; }
-    const exec = await executeCodePiston(lang, code);
+    if (match) {
+      lang = match[1];
+      rawCode = match[2];
+    }
+
+    // Strip markdown fences / labels if user pasted them
+    rawCode = rawCode.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
+    rawCode = rawCode.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
+
+    // Sanitize code
+    const cleanCode = sanitizeCodeBlock(rawCode).trim();
+
+    if (!cleanCode) return json({ error: "Code is required." }, 400);
+
+    const exec = await executeCodePiston(lang, cleanCode);
     return json({
       answer: `Execution Result (${exec.language}) [${exec.engine || "engine"}]:\nExit Code: ${exec.exitCode}\nSTDOUT:\n${exec.stdout || "(empty)"}\nSTDERR:\n${exec.stderr || "(empty)"}`,
       execution: exec,
@@ -732,7 +870,7 @@ async function handleTask(req, env, body) {
   const history = normalizeHistory(body.history, message);
   const system = buildSystemPrompt(context);
   const isCodePrompt = /\b(java|python|javascript|code|function|class|solver|algorithm|math|derivative|hessian|proof)\b/i.test(message);
-  const temp = isCodePrompt ? 0.15 : 0.25;
+  const temp = isCodePrompt ? 0.1 : 0.25;
 
   const answer = await runAI(env, [
     { role: "system", content: system },
@@ -781,7 +919,7 @@ async function route(req, env) {
         { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
-        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox fallback" },
+        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston -> Wandbox -> Judge0 3-level fallback" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
     });
@@ -808,8 +946,11 @@ async function route(req, env) {
 
     if (path.endsWith("/execute")) {
       const lang = body.language || "js";
-      const code = body.code || "";
-      if (!code.trim()) return json({ error: "Code is required." }, 400);
+      let code = body.code || "";
+      code = code.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
+      code = code.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
+      code = sanitizeCodeBlock(code).trim();
+      if (!code) return json({ error: "Code is required." }, 400);
       const exec = await executeCodePiston(lang, code);
       return json({ execution: exec });
     }
