@@ -1,15 +1,22 @@
+
 /**
- * A+ GPT Agent Engine v1.2.0
- * Cloudflare Workers AI
+ * A+ GPT AGENT ENGINE v1.3.0
+ * Cloudflare Workers AI + D1
  *
- * Required binding: AI
- * Optional binding: DB (D1)
+ * Required bindings:
+ * AI  = Workers AI
+ * DB  = D1 database (aplus-gpt-memory)
+ *
+ * Required secrets:
+ * APP_PASSWORD
+ * SESSION_SECRET
  */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
-
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
+const OWNER_ID = "owner";
+const SESSION_LIFETIME_SECONDS = 12 * 60 * 60;
 
 const CORS = {
   "access-control-allow-origin": APP_ORIGIN,
@@ -19,22 +26,22 @@ const CORS = {
   "vary": "Origin"
 };
 
+const encoder = new TextEncoder();
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       ...CORS,
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store"
     }
   });
 }
 
-/* ------------------------------
-   OWNER LOGIN / SESSION SECURITY
--------------------------------- */
-
-const SESSION_LIFETIME_SECONDS = 12 * 60 * 60;
-const encoder = new TextEncoder();
+/* ================================
+   AUTHENTICATION
+================================ */
 
 function base64UrlEncode(bytes) {
   let binary = "";
@@ -49,16 +56,14 @@ function base64UrlDecode(value) {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
   const binary = atob(padded);
-  return Uint8Array.from(binary, char => char.charCodeAt(0));
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
 }
 
 async function getSessionKey(env) {
   const secret = String(env.SESSION_SECRET || "");
 
   if (secret.length < 32) {
-    throw new Error(
-      "SESSION_SECRET is missing or too short. Set a random secret of at least 32 characters."
-    );
+    throw new Error("SESSION_SECRET is missing or too short.");
   }
 
   return crypto.subtle.importKey(
@@ -74,12 +79,12 @@ async function createSession(env) {
   const now = Math.floor(Date.now() / 1000);
 
   const payload = {
-    sub: "owner",
+    v: 1,
     iat: now,
     exp: now + SESSION_LIFETIME_SECONDS
   };
 
-  const encodedPayload = base64UrlEncode(
+  const encoded = base64UrlEncode(
     encoder.encode(JSON.stringify(payload))
   );
 
@@ -88,81 +93,130 @@ async function createSession(env) {
   const signature = await crypto.subtle.sign(
     "HMAC",
     key,
-    encoder.encode(encodedPayload)
+    encoder.encode(encoded)
   );
 
-  return encodedPayload + "." + base64UrlEncode(
-    new Uint8Array(signature)
-  );
+  return {
+    token: encoded + "." +
+      base64UrlEncode(new Uint8Array(signature)),
+    expiresIn: SESSION_LIFETIME_SECONDS
+  };
 }
 
-async function verifySession(env, token) {
+async function verifySession(request, env) {
   try {
-    if (!token || typeof token !== "string") return false;
+    const authorization =
+      request.headers.get("authorization") || "";
 
-    const parts = token.split(".");
+    const match = authorization.match(
+      /^Bearer\s+([A-Za-z0-9._-]+)$/i
+    );
+
+    if (!match) return false;
+
+    const parts = match[1].split(".");
     if (parts.length !== 2) return false;
-
-    const [payloadPart, signaturePart] = parts;
 
     const key = await getSessionKey(env);
 
     const valid = await crypto.subtle.verify(
       "HMAC",
       key,
-      base64UrlDecode(signaturePart),
-      encoder.encode(payloadPart)
+      base64UrlDecode(parts[1]),
+      encoder.encode(parts[0])
     );
 
     if (!valid) return false;
 
     const payload = JSON.parse(
-      new TextDecoder().decode(base64UrlDecode(payloadPart))
+      new TextDecoder().decode(
+        base64UrlDecode(parts[0])
+      )
     );
 
     const now = Math.floor(Date.now() / 1000);
 
-    return (
-      payload.sub === "owner" &&
+    return payload?.v === 1 &&
       Number.isFinite(payload.exp) &&
       payload.exp > now &&
       Number.isFinite(payload.iat) &&
-      payload.iat <= now + 60
-    );
+      payload.iat <= now + 60;
 
   } catch {
     return false;
   }
 }
 
-function getBearerToken(request) {
-  const header = request.headers.get("authorization") || "";
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : "";
-}
+async function passwordMatches(provided, expected) {
+  if (!provided || !expected) return false;
 
-async function requireOwner(request, env) {
-  const token = getBearerToken(request);
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest(
+      "SHA-256",
+      encoder.encode(String(provided))
+    ),
+    crypto.subtle.digest(
+      "SHA-256",
+      encoder.encode(String(expected))
+    )
+  ]);
 
-  if (!token) {
-    return json({ error: "Login required.", code: "AUTH_REQUIRED" }, 401);
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+
+  let difference = 0;
+
+  for (let i = 0; i < left.length; i++) {
+    difference |= left[i] ^ right[i];
   }
 
-  const valid = await verifySession(env, token);
+  return difference === 0;
+}
 
-  if (!valid) {
+async function handleLogin(request, env) {
+  if (request.method !== "POST") {
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  if (!env.APP_PASSWORD) {
     return json({
-      error: "Session expired or invalid. Please login again.",
-      code: "SESSION_INVALID"
-    }, 401);
+      error: "APP_PASSWORD secret is not configured."
+    }, 503);
   }
 
-  return null;
+  if (!env.SESSION_SECRET ||
+      String(env.SESSION_SECRET).length < 32) {
+    return json({
+      error: "SESSION_SECRET is missing or too short."
+    }, 503);
+  }
+
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON body." }, 400);
+  }
+
+  const password = String(body.password || "");
+
+  if (!(await passwordMatches(password, env.APP_PASSWORD))) {
+    return json({ error: "Incorrect password." }, 401);
+  }
+
+  const session = await createSession(env);
+
+  return json({
+    success: true,
+    token: session.token,
+    expiresIn: session.expiresIn
+  });
 }
 
-/* ------------------------------
-   AI ENGINE
--------------------------------- */
+/* ================================
+   GENERAL UTILITIES
+================================ */
 
 function clean(value) {
   return String(value || "")
@@ -176,51 +230,6 @@ function clean(value) {
     .replace(/\s+/g, " ")
     .trim();
 }
-
-async function runAI(env, messages, maxTokens = 1200) {
-  if (!env.AI) {
-    throw new Error("Cloudflare Workers AI binding 'AI' is missing.");
-  }
-
-  const model = env.AI_MODEL || MODEL;
-
-  let result;
-
-  try {
-    result = await env.AI.run(model, {
-      messages,
-      max_tokens: maxTokens,
-      temperature: 0.25
-    });
-  } catch (error) {
-    throw new Error("AI model request failed: " + error.message);
-  }
-
-  const candidates = [
-    result?.choices?.[0]?.message?.content,
-    result?.result?.choices?.[0]?.message?.content,
-    result?.response,
-    result?.result?.response,
-    typeof result?.result === "string" ? result.result : undefined,
-    result?.content
-  ];
-
-  const answer = candidates.find(
-    value => typeof value === "string" && value.trim().length > 0
-  );
-
-  if (!answer) {
-    throw new Error(
-      "AI returned an unsupported or empty response format."
-    );
-  }
-
-  return answer.trim();
-}
-
-/* ------------------------------
-   URL SECURITY
--------------------------------- */
 
 function safeUrl(raw) {
   let u;
@@ -257,16 +266,63 @@ function safeUrl(raw) {
   return u;
 }
 
-/* ------------------------------
+/* ================================
+   AI ENGINE
+================================ */
+
+async function runAI(env, messages, maxTokens = 1200) {
+  if (!env.AI) {
+    throw new Error("Cloudflare AI binding is missing.");
+  }
+
+  const model = env.AI_MODEL || MODEL;
+
+  let result;
+
+  try {
+    result = await env.AI.run(model, {
+      messages,
+      max_tokens: maxTokens,
+      temperature: 0.25
+    });
+  } catch (error) {
+    throw new Error("AI model request failed: " + error.message);
+  }
+
+  const candidates = [
+    result?.choices?.[0]?.message?.content,
+    result?.result?.choices?.[0]?.message?.content,
+    result?.response,
+    result?.result?.response,
+    typeof result?.result === "string"
+      ? result.result
+      : undefined,
+    result?.content
+  ];
+
+  const answer = candidates.find(
+    value =>
+      typeof value === "string" &&
+      value.trim().length > 0
+  );
+
+  if (!answer) {
+    throw new Error("AI returned an empty response.");
+  }
+
+  return answer.trim();
+}
+
+/* ================================
    WEBSITE READING
--------------------------------- */
+================================ */
 
 async function readWebsite(raw) {
   const url = safeUrl(raw);
 
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.2",
+      "user-agent": "APlusGPT-Agent/1.3",
       "accept": "text/html,text/plain,application/xhtml+xml"
     },
     redirect: "follow",
@@ -274,7 +330,9 @@ async function readWebsite(raw) {
   });
 
   if (!response.ok) {
-    throw new Error(`Website returned HTTP ${response.status}.`);
+    throw new Error(
+      `Website returned HTTP ${response.status}.`
+    );
   }
 
   const type = response.headers.get("content-type") || "";
@@ -296,9 +354,9 @@ async function readWebsite(raw) {
   };
 }
 
-/* ------------------------------
+/* ================================
    WIKIPEDIA RESEARCH
--------------------------------- */
+================================ */
 
 async function wikiApi(language, params) {
   const url = new URL(
@@ -314,7 +372,7 @@ async function wikiApi(language, params) {
 
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.2",
+      "user-agent": "APlusGPT-Agent/1.3",
       "accept": "application/json"
     },
     signal: AbortSignal.timeout(15000)
@@ -381,7 +439,6 @@ async function research(env, query) {
   }
 
   const attempts = researchQueries(q);
-
   const collected = [];
   const seen = new Set();
   const errors = [];
@@ -395,7 +452,6 @@ async function research(env, query) {
 
         if (!seen.has(key)) {
           seen.add(key);
-
           collected.push({
             lang: item.lang,
             pageid: hit.pageid,
@@ -448,8 +504,7 @@ async function research(env, query) {
 
   if (!sources.length) {
     throw new Error(
-      "Research sources could not be retrieved from Hindi or English Wikipedia. " +
-      "Check external fetch availability. " +
+      "Research sources could not be retrieved. " +
       errors.slice(0, 2).join("; ")
     );
   }
@@ -457,7 +512,7 @@ async function research(env, query) {
   const material = sources.map(source =>
     `SOURCE: ${source.title}\n` +
     `URL: ${source.url}\n` +
-    `${source.text}`
+    source.text
   ).join("\n\n---\n\n").slice(0, 26000);
 
   const answer = await runAI(env, [
@@ -465,10 +520,8 @@ async function research(env, query) {
       role: "system",
       content:
         "You are A+ GPT Research Assistant. " +
-        "Use the supplied source material for factual claims. " +
-        "Organize language research into grammar, vocabulary, " +
-        "sentence formation, examples, common mistakes and exercises. " +
-        "Clearly identify teaching examples. " +
+        "Use supplied source material for factual claims. " +
+        "Organize information clearly with examples. " +
         "Mention source titles. " +
         "Never claim exhaustive internet research. " +
         "This research engine currently searches Wikipedia only."
@@ -493,9 +546,9 @@ async function research(env, query) {
   };
 }
 
-/* ------------------------------
-   CHAT HISTORY
--------------------------------- */
+/* ================================
+   CHAT HISTORY HELPERS
+================================ */
 
 function normalizeHistory(history, currentMessage) {
   const safe = (Array.isArray(history) ? history : [])
@@ -520,9 +573,57 @@ function normalizeHistory(history, currentMessage) {
   return safe;
 }
 
-/* ------------------------------
-   KNOWLEDGE STORAGE
--------------------------------- */
+/* ================================
+   D1 KNOWLEDGE STORAGE
+   Uses the user's existing schema:
+
+   knowledge:
+   id, user_id, title, content,
+   source_url, keywords, created_at
+
+   No table deletion or schema changes.
+================================ */
+
+function decodeKnowledgeRow(row) {
+  let stored = {};
+
+  try {
+    stored = JSON.parse(String(row.content || ""));
+  } catch {
+    stored = {
+      summary: String(row.content || ""),
+      fullText: ""
+    };
+  }
+
+  if (!stored || typeof stored !== "object") {
+    stored = {
+      summary: String(row.content || ""),
+      fullText: ""
+    };
+  }
+
+  let keywords = [];
+
+  try {
+    keywords = JSON.parse(String(row.keywords || "[]"));
+  } catch {
+    keywords = String(row.keywords || "")
+      .split(",")
+      .map(x => x.trim())
+      .filter(Boolean);
+  }
+
+  return {
+    id: row.id,
+    title: row.title || "Untitled",
+    summary: String(stored.summary || ""),
+    fullText: String(stored.fullText || ""),
+    sourceUrl: row.source_url || "",
+    keywords: Array.isArray(keywords) ? keywords : [],
+    createdAt: row.created_at || ""
+  };
+}
 
 async function searchKnowledge(env, query, clientKnowledge = []) {
   const local = Array.isArray(clientKnowledge)
@@ -537,78 +638,89 @@ async function searchKnowledge(env, query, clientKnowledge = []) {
     .filter(term => term.length > 1)
     .slice(0, 5);
 
-  if (!terms.length) {
-    const result = await env.DB.prepare(
-      `SELECT id,title,summary,
-       full_text AS fullText,
-       source_url AS sourceUrl,
-       keywords,created_at AS createdAt
-       FROM knowledge
-       ORDER BY created_at DESC LIMIT 5`
-    ).all();
+  let result;
 
-    return [
-      ...(result.results || []),
-      ...local
-    ].slice(0, 8);
+  if (!terms.length) {
+    result = await env.DB.prepare(
+      `SELECT id,title,content,source_url,keywords,created_at
+       FROM knowledge
+       WHERE user_id=?
+       ORDER BY created_at DESC
+       LIMIT 5`
+    ).bind(OWNER_ID).all();
+
+  } else {
+    const clauses = terms.map(() =>
+      "(LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(keywords) LIKE ?)"
+    ).join(" OR ");
+
+    const binds = terms.flatMap(term => [
+      `%${term}%`,
+      `%${term}%`,
+      `%${term}%`
+    ]);
+
+    result = await env.DB.prepare(
+      `SELECT id,title,content,source_url,keywords,created_at
+       FROM knowledge
+       WHERE user_id=? AND (${clauses})
+       ORDER BY created_at DESC
+       LIMIT 6`
+    ).bind(OWNER_ID, ...binds).all();
   }
 
-  const clauses = terms.map(() =>
-    "(LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(keywords) LIKE ?)"
-  ).join(" OR ");
+  const saved = (result.results || []).map(decodeKnowledgeRow);
 
-  const binds = terms.flatMap(term => [
-    `%${term}%`,
-    `%${term}%`,
-    `%${term}%`
-  ]);
-
-  const result = await env.DB.prepare(
-    `SELECT id,title,summary,
-     full_text AS fullText,
-     source_url AS sourceUrl,
-     keywords,created_at AS createdAt
-     FROM knowledge
-     WHERE ${clauses}
-     ORDER BY created_at DESC LIMIT 6`
-  ).bind(...binds).all();
-
-  return [
-    ...(result.results || []),
-    ...local
-  ].slice(0, 8);
+  return [...saved, ...local].slice(0, 8);
 }
 
 async function saveEntry(env, entry) {
-  if (env.DB) {
-    await env.DB.prepare(
-      `INSERT INTO knowledge
-       (id,title,summary,full_text,source_url,keywords,created_at)
-       VALUES (?,?,?,?,?,?,?)
-       ON CONFLICT(id) DO UPDATE SET
+  if (!entry?.id) {
+    throw new Error("Knowledge entry ID is missing.");
+  }
+
+  if (!env.DB) {
+    return entry;
+  }
+
+  const storedContent = JSON.stringify({
+    summary: String(entry.summary || ""),
+    fullText: String(entry.fullText || "")
+  });
+
+  const keywords = JSON.stringify(
+    Array.isArray(entry.keywords) ? entry.keywords : []
+  );
+
+  await env.DB.prepare(
+    `INSERT INTO knowledge
+     (id,user_id,title,content,source_url,keywords,created_at)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET
        title=excluded.title,
-       summary=excluded.summary,
-       full_text=excluded.full_text,
+       content=excluded.content,
        source_url=excluded.source_url,
        keywords=excluded.keywords,
-       created_at=excluded.created_at`
-    ).bind(
-      entry.id,
-      entry.title,
-      entry.summary,
-      entry.fullText || "",
-      entry.sourceUrl || "",
-      JSON.stringify(entry.keywords || []),
-      entry.createdAt || Date.now()
-    ).run();
-  }
+       created_at=excluded.created_at
+     WHERE knowledge.user_id=excluded.user_id`
+  ).bind(
+    String(entry.id),
+    OWNER_ID,
+    String(entry.title || "Untitled"),
+    storedContent,
+    String(entry.sourceUrl || ""),
+    keywords,
+    entry.createdAt
+      ? new Date(entry.createdAt).toISOString()
+      : new Date().toISOString()
+  ).run();
 
   return entry;
 }
 
-/* ------------------------------
+/* ================================
    LEARNING ENGINE
--------------------------------- */
+================================ */
 
 async function prepareLearning(env, source, mode) {
   if (!source.text?.trim()) {
@@ -688,23 +800,21 @@ async function learnFromTopic(env, topic, mode) {
 
   return {
     ...learned,
-
     answer: learned.saved
       ? `I researched "${topic}" and saved a searchable knowledge note. ` +
         "This does not change my underlying model weights.\n\n" +
         result.answer
       : `I researched "${topic}" and prepared study notes for your approval.\n\n` +
         result.answer,
-
     sources: result.sources,
     researchProvider: result.researchProvider,
     limitation: result.limitation
   };
 }
 
-/* ------------------------------
+/* ================================
    INTENT DETECTION
--------------------------------- */
+================================ */
 
 function detectIntent(message) {
   const q = String(message || "").trim();
@@ -716,10 +826,7 @@ function detectIntent(message) {
     url &&
     /(learn|study|read|website|site|seekh|sikh|padh|analyse|analyze)/i.test(q)
   ) {
-    return {
-      type: "learn_url",
-      url
-    };
+    return { type: "learn_url", url };
   }
 
   if (/^\/research\s+/i.test(q)) {
@@ -747,7 +854,8 @@ function detectIntent(message) {
     /(learn|study|seekh|sikh|sikho|padh|teach yourself|go and learn|jao)/i.test(q);
 
   if (learningVerb && isHindi) {
-    const detailed = /(grammar|vyakaran|व्याकरण|vocabulary|shabd|शब्द|sentence|vakya|वाक्य|mistake|galti|गलती)/i.test(q);
+    const detailed =
+      /(grammar|vyakaran|व्याकरण|vocabulary|shabd|शब्द|sentence|vakya|वाक्य|mistake|galti|गलती)/i.test(q);
 
     return {
       type: "learn_topic",
@@ -782,9 +890,9 @@ function detectIntent(message) {
   return { type: "chat" };
 }
 
-/* ------------------------------
+/* ================================
    TASK HANDLER
--------------------------------- */
+================================ */
 
 async function handleTask(req, env, body) {
   const message = String(
@@ -815,7 +923,6 @@ async function handleTask(req, env, body) {
 
   if (intent.type === "learn_url") {
     const source = await readWebsite(intent.url);
-
     const result = await prepareLearning(env, source, mode);
 
     return json({
@@ -950,28 +1057,27 @@ ${context || "(No matching saved knowledge was found.)"}
   });
 }
 
-/* ------------------------------
+/* ================================
    MAIN ROUTER
--------------------------------- */
+================================ */
 
 async function route(req, env) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
+  const origin = req.headers.get("Origin");
+
+  if (origin && origin !== APP_ORIGIN) {
+    return json({ error: "Origin not allowed." }, 403);
+  }
 
   if (req.method === "OPTIONS") {
-    const origin = req.headers.get("origin");
-
-    if (origin && origin !== APP_ORIGIN) {
-      return new Response(null, { status: 403 });
-    }
-
     return new Response(null, {
       status: 204,
       headers: CORS
     });
   }
 
-  /* PUBLIC HEALTH */
+  /* HEALTH */
 
   if (req.method === "GET" && path.endsWith("/health")) {
     return json({
@@ -985,47 +1091,18 @@ async function route(req, env) {
 
   /* PUBLIC LOGIN */
 
-  if (req.method === "POST" && path.endsWith("/auth/login")) {
-    let loginBody;
-
-    try {
-      loginBody = await req.json();
-    } catch {
-      return json({ error: "Invalid JSON body." }, 400);
-    }
-
-    const configuredPassword = String(env.APP_PASSWORD || "");
-    const suppliedPassword = String(loginBody.password || "");
-
-    if (!configuredPassword) {
-      return json({
-        error: "APP_PASSWORD secret is not configured."
-      }, 500);
-    }
-
-    if (!suppliedPassword || suppliedPassword !== configuredPassword) {
-      return json({ error: "Incorrect password." }, 401);
-    }
-
-    try {
-      const token = await createSession(env);
-
-      return json({
-        success: true,
-        token,
-        expiresIn: SESSION_LIFETIME_SECONDS
-      });
-
-    } catch (error) {
-      return json({ error: error.message }, 500);
-    }
+  if (path.endsWith("/auth/login")) {
+    return handleLogin(req, env);
   }
 
-  /* AUTHENTICATE ALL OTHER ROUTES */
+  /* PRIVATE ROUTES */
 
-  const authError = await requireOwner(req, env);
-
-  if (authError) return authError;
+  if (!(await verifySession(req, env))) {
+    return json({
+      error: "Authentication required. Please log in again.",
+      code: "AUTH_REQUIRED"
+    }, 401);
+  }
 
   /* SKILLS */
 
@@ -1097,23 +1174,22 @@ async function route(req, env) {
     );
 
     const result = await env.DB.prepare(
-      `SELECT id,title,summary,
-       source_url AS sourceUrl,
-       created_at AS createdAt
+      `SELECT id,title,content,source_url,keywords,created_at
        FROM knowledge
+       WHERE user_id=?
        ORDER BY created_at DESC
        LIMIT ?`
-    ).bind(limit).all();
+    ).bind(OWNER_ID, limit).all();
 
     return json({
       persistent: true,
-      entries: result.results || []
+      entries: (result.results || []).map(decodeKnowledgeRow)
     });
   }
 
   if (req.method !== "POST") {
     return json({
-      error: "Method not allowed",
+      error: "Method not allowed.",
       path
     }, 405);
   }
@@ -1123,13 +1199,10 @@ async function route(req, env) {
   try {
     body = await req.json();
   } catch {
-    return json({
-      error: "Invalid JSON body."
-    }, 400);
+    return json({ error: "Invalid JSON body." }, 400);
   }
 
   try {
-
     /* CHAT AND TASK */
 
     if (
@@ -1152,13 +1225,9 @@ async function route(req, env) {
       let source;
 
       if (body.url) {
-        source = await readWebsite(
-          String(body.url)
-        );
+        source = await readWebsite(String(body.url));
       } else {
-        const text = String(
-          body.text || ""
-        ).slice(0, 18000);
+        const text = String(body.text || "").slice(0, 18000);
 
         if (!text.trim()) {
           return json({
@@ -1178,11 +1247,7 @@ async function route(req, env) {
       }
 
       return json(
-        await prepareLearning(
-          env,
-          source,
-          body.mode
-        )
+        await prepareLearning(env, source, body.mode)
       );
     }
 
@@ -1198,10 +1263,7 @@ async function route(req, env) {
         }, 400);
       }
 
-      const entry = await saveEntry(
-        env,
-        body.entry
-      );
+      const entry = await saveEntry(env, body.entry);
 
       return json({
         saved: true,
@@ -1252,9 +1314,9 @@ async function route(req, env) {
   }
 }
 
-/* ------------------------------
+/* ================================
    CLOUDFLARE ENTRY POINT
--------------------------------- */
+================================ */
 
 export default {
   async fetch(request, env) {
