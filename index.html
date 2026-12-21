@@ -1,89 +1,732 @@
+
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#10131b"><title>A+ GPT — Research & Learning AI</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10131b">
+<title>A+ GPT — Research & Learning AI</title>
 <style>
 :root{--bg:#10131b;--panel:#171c27;--panel2:#202737;--line:#2c3547;--txt:#edf2fb;--muted:#9aa8bc;--accent:#7cddbd;--blue:#8bb8ff;--danger:#ff8d8d}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100dvh;overflow:hidden}
-button,input,textarea,select{font:inherit}button{cursor:pointer;border:0;border-radius:11px;padding:10px 14px;background:var(--accent);color:#092018;font-weight:700}button.secondary{background:var(--panel2);color:var(--txt);border:1px solid var(--line)}button:disabled{opacity:.45;cursor:not-allowed}
-.app{height:100dvh;display:grid;grid-template-columns:270px 1fr}.sidebar{background:#0c1018;border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.brand{font-size:21px;font-weight:850;letter-spacing:-.5px}.brand span{color:var(--accent)}.sub{font-size:12px;color:var(--muted)}.side-actions{display:grid;gap:8px}.side-actions button{text-align:left}.status{border:1px solid var(--line);border-radius:12px;padding:11px;color:var(--muted);font-size:12px;margin-top:auto}.status b{color:var(--accent)}
-.main{display:flex;flex-direction:column;min-width:0;height:100dvh}.top{height:58px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 20px;gap:10px}.top strong{font-size:14px}.top .right{display:flex;gap:8px}.messages{overflow:auto;flex:1;padding:24px max(16px,calc((100% - 850px)/2));scroll-behavior:smooth}.welcome{max-width:700px;margin:9vh auto 0;text-align:center}.welcome h1{font-size:clamp(28px,5vw,42px);line-height:1.15}.welcome p{color:var(--muted)}.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px}.chips button{background:var(--panel2);border:1px solid var(--line);color:var(--txt);font-size:13px}
-.msg{display:flex;gap:12px;margin:0 auto 22px;max-width:850px}.avatar{width:32px;height:32px;border-radius:10px;background:var(--panel2);display:grid;place-items:center;flex-shrink:0;font-weight:800;color:var(--accent)}.user .avatar{color:var(--blue)}.body{min-width:0;flex:1;overflow-wrap:anywhere}.body p{margin:0 0 10px}.body pre{white-space:pre-wrap;background:#0a0d13;padding:12px;border-radius:10px;overflow:auto}.body a{color:var(--blue)}.meta{font-size:11px;color:var(--muted);margin-top:8px}.sources{margin-top:12px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;font-size:12px}.sources a{display:block;margin:5px 0}.composer-wrap{padding:12px 16px 18px;border-top:1px solid var(--line);background:linear-gradient(transparent,#10131b 15%)}.composer{max-width:850px;margin:auto;background:var(--panel);border:1px solid #3a465a;border-radius:17px;padding:10px;display:flex;align-items:end;gap:8px}.composer textarea{flex:1;resize:none;max-height:160px;min-height:42px;background:transparent;border:0;outline:0;color:var(--txt);padding:9px}.hint{max-width:850px;margin:7px auto 0;color:var(--muted);font-size:11px}
-.modal{display:none;position:fixed;inset:0;background:#000a;z-index:5;align-items:center;justify-content:center;padding:15px}.modal.open{display:flex}.dialog{width:min(650px,100%);max-height:90dvh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}.dialog h2{margin:0 0 16px}.field{display:grid;gap:6px;margin:13px 0}.field label{font-size:12px;color:var(--muted)}.field input,.field select,.field textarea{width:100%;background:#0e131d;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:11px}.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}.notice{color:var(--muted);font-size:12px}.learnmode{display:flex;gap:12px;flex-wrap:wrap}.learnmode label{background:var(--panel2);border:1px solid var(--line);padding:10px;border-radius:10px}
-@media(max-width:700px){.app{grid-template-columns:1fr}.sidebar{display:none}.top{padding:0 12px}.messages{padding:18px 13px}.welcome{margin-top:7vh}.top .right button{padding:8px 10px;font-size:12px}}
-</style></head>
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100dvh;overflow:hidden}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer;border:0;border-radius:11px;padding:10px 14px;background:var(--accent);color:#092018;font-weight:700}
+button.secondary{background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.app{height:100dvh;display:grid;grid-template-columns:280px minmax(0,1fr)}
+.sidebar{background:#0c1018;border-right:1px solid var(--line);padding:15px;display:flex;flex-direction:column;gap:12px;min-width:0;overflow:hidden;z-index:10}
+.brand{font-size:21px;font-weight:850;letter-spacing:-.5px}.brand span{color:var(--accent)}
+.sub{font-size:12px;color:var(--muted)}
+.side-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.side-actions button{text-align:center;font-size:12px;padding:9px 7px}
+.side-actions .wide{grid-column:1/-1}
+.chat-search{width:100%;background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;outline:none}
+.chat-heading{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);display:flex;justify-content:space-between;align-items:center}
+.chat-list{overflow:auto;flex:1;min-height:80px;display:flex;flex-direction:column;gap:5px}
+.chat-item{display:flex;align-items:center;gap:5px;border:1px solid transparent;border-radius:10px;padding:5px;background:transparent}
+.chat-item.active{background:var(--panel2);border-color:var(--line)}
+.chat-select{background:transparent;color:var(--txt);padding:7px 5px;text-align:left;flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-tools{display:flex;gap:3px}
+.chat-tools button{background:transparent;color:var(--muted);padding:5px 7px;font-size:12px}
+.chat-tools button:hover{background:#30394a;color:var(--txt)}
+.status{border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--muted);font-size:12px}
+.status b{color:var(--accent)}
+.main{display:flex;flex-direction:column;min-width:0;height:100dvh}
+.top{height:58px;flex-shrink:0;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 20px;gap:10px}
+.top strong{font-size:14px}.top .right{display:flex;gap:8px;align-items:center}
+.top .right button{padding:8px 11px;font-size:12px}
+.current-title{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:35vw}
+.messages{overflow:auto;flex:1;padding:24px max(16px,calc((100% - 850px)/2));scroll-behavior:smooth}
+.welcome{max-width:700px;margin:9vh auto 0;text-align:center}
+.welcome h1{font-size:clamp(28px,5vw,42px);line-height:1.15}
+.welcome p{color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px}
+.chips button{background:var(--panel2);border:1px solid var(--line);color:var(--txt);font-size:13px}
+.msg{display:flex;gap:12px;margin:0 auto 22px;max-width:850px}
+.avatar{width:32px;height:32px;border-radius:10px;background:var(--panel2);display:grid;place-items:center;flex-shrink:0;font-weight:800;color:var(--accent)}
+.user .avatar{color:var(--blue)}
+.body{min-width:0;flex:1;overflow-wrap:anywhere}
+.body p{margin:0 0 10px}.body pre{white-space:pre-wrap;background:#0a0d13;padding:12px;border-radius:10px;overflow:auto}
+.body a{color:var(--blue)}.body h2,.body h3{margin:15px 0 8px}
+.meta{font-size:11px;color:var(--muted);margin-top:8px}
+.sources{margin-top:12px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;font-size:12px}
+.sources a{display:block;margin:5px 0}
+.composer-wrap{padding:12px 16px 18px;border-top:1px solid var(--line);background:linear-gradient(transparent,#10131b 15%)}
+.composer{max-width:850px;margin:auto;background:var(--panel);border:1px solid #3a465a;border-radius:17px;padding:10px;display:flex;align-items:end;gap:8px}
+.composer textarea{flex:1;resize:none;max-height:160px;min-height:42px;background:transparent;border:0;outline:0;color:var(--txt);padding:9px}
+.hint{max-width:850px;margin:7px auto 0;color:var(--muted);font-size:11px}
+.modal{display:none;position:fixed;inset:0;background:#000a;z-index:30;align-items:center;justify-content:center;padding:15px}
+.modal.open{display:flex}
+.dialog{width:min(650px,100%);max-height:90dvh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.dialog h2{margin:0 0 16px}
+.field{display:grid;gap:6px;margin:13px 0}
+.field label{font-size:12px;color:var(--muted)}
+.field input,.field select,.field textarea{width:100%;background:#0e131d;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:11px}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.notice{color:var(--muted);font-size:12px}
+.learnmode{display:flex;gap:12px;flex-wrap:wrap}
+.learnmode label{background:var(--panel2);border:1px solid var(--line);padding:10px;border-radius:10px}
+.danger{color:var(--danger)!important}
+.mobile-overlay{display:none}
+@media(max-width:700px){
+.app{grid-template-columns:1fr}
+.sidebar{position:fixed;left:0;top:0;bottom:0;width:min(310px,86vw);transform:translateX(-105%);transition:transform .22s ease;box-shadow:15px 0 40px #0008}
+.sidebar.open{transform:translateX(0)}
+.mobile-overlay.open{display:block;position:fixed;inset:0;background:#0009;z-index:9}
+.top{padding:0 10px}
+.messages{padding:18px 13px}
+.welcome{margin-top:7vh}
+.top .right button{padding:8px 9px;font-size:12px}
+.current-title{max-width:25vw}
+}
+</style>
+</head>
 <body>
+<div class="mobile-overlay" id="mobileOverlay"></div>
 <div class="app">
-<aside class="sidebar">
-<div><div class="brand">A+ <span>GPT</span></div><div class="sub">Research • Learn • Remember</div></div>
-<div class="side-actions">
-<button id="newChat">＋ New chat</button>
-<button class="secondary" id="settingsOpen">⚙ Settings & connection</button>
-<button class="secondary" id="exportBtn">⇩ Export knowledge backup</button>
-<button class="secondary" id="importBtn">⇧ Import knowledge backup</button>
-<input id="importFile" type="file" accept=".json,application/json" hidden>
-</div>
-<div class="status" id="status">Backend: <b>checking…</b><br>Knowledge: <b id="kbCount">0</b> saved entries</div>
+<aside class="sidebar" id="sidebar">
+  <div>
+    <div class="brand">A+ <span>GPT</span></div>
+    <div class="sub">Research • Learn • Remember</div>
+  </div>
+
+  <div class="side-actions">
+    <button id="newChat" class="wide">＋ New chat</button>
+    <button class="secondary wide" id="settingsOpen">⚙ Settings & connection</button>
+    <button class="secondary" id="exportBtn">⇩ Export backup</button>
+    <button class="secondary" id="importBtn">⇧ Import backup</button>
+    <button class="secondary wide" id="storageBtn">▤ Open Memory Storage</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+  </div>
+
+  <input class="chat-search" id="chatSearch" placeholder="⌕ Search chats...">
+  <div class="chat-heading"><span>Chat history</span><span id="chatCount">0</span></div>
+  <div class="chat-list" id="chatList"></div>
+
+  <div class="status" id="status">Backend: <b>checking…</b><br>Knowledge: <b id="kbCount">0</b> saved entries</div>
 </aside>
+
 <main class="main">
-<header class="top"><strong>A+ GPT <span class="sub">/ AI workspace</span></strong><div class="right"><button class="secondary" id="mobileSettings">⚙</button><button class="secondary" id="clearBtn">Clear chat</button></div></header>
-<section class="messages" id="messages"><div class="welcome"><h1>What shall we explore?</h1><p>Ask naturally in Hindi, Hinglish or English. Research the web, learn from a URL or document, and keep useful knowledge.</p><div class="chips"><button data-prompt="Research the latest developments in renewable energy and cite sources">Research a topic</button><button data-prompt="Learn this website: https://en.wikipedia.org/wiki/Artificial_intelligence">Learn a website</button><button data-prompt="Explain quantum computing in simple Hinglish">Ask a question</button></div></div></section>
-<div class="composer-wrap"><div class="composer"><button class="secondary" id="attachBtn" title="Attach a text/document file">＋</button><input id="fileInput" type="file" hidden multiple accept=".txt,.md,.csv,.json,.html,.xml,.log,.js,.py,.pdf,.docx"><textarea id="prompt" rows="1" placeholder="Message A+ GPT… (type /research, /learn URL, /learnfile)"></textarea><button id="sendBtn">Send ↑</button></div><div class="hint">Research is on command. Learning mode can save automatically or ask for approval. Keep a downloaded JSON backup of your knowledge.</div></div>
-</main></div>
-<div class="modal" id="settingsModal"><div class="dialog">
+  <header class="top">
+    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+      <button class="secondary" id="menuBtn" title="Open chats">☰</button>
+      <div style="min-width:0">
+        <strong>A+ GPT</strong>
+        <span class="current-title" id="currentTitle">/ New chat</span>
+      </div>
+    </div>
+    <div class="right">
+      <button class="secondary" id="mobileSettings">⚙</button>
+      <button class="secondary" id="renameCurrent">Rename</button>
+      <button class="secondary" id="clearBtn">Clear</button>
+    </div>
+  </header>
+
+  <section class="messages" id="messages">
+    <div class="welcome">
+      <h1>What shall we explore?</h1>
+      <p>Ask naturally in Hindi, Hinglish or English. Research the web, learn from a URL or document, and keep useful knowledge.</p>
+      <div class="chips">
+        <button data-prompt="Research the latest developments in renewable energy and cite sources">Research a topic</button>
+        <button data-prompt="Learn this website: https://en.wikipedia.org/wiki/Artificial_intelligence">Learn a website</button>
+        <button data-prompt="Explain quantum computing in simple Hinglish">Ask a question</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="composer-wrap">
+    <div class="composer">
+      <button class="secondary" id="attachBtn" title="Attach a text/document file">＋</button>
+      <input id="fileInput" type="file" hidden multiple accept=".txt,.md,.csv,.json,.html,.xml,.log,.js,.py,.pdf,.docx">
+      <textarea id="prompt" rows="1" placeholder="Message A+ GPT… (type /research, /learn URL, /learnfile)"></textarea>
+      <button id="sendBtn">Send ↑</button>
+    </div>
+    <div class="hint">Use /research to research a topic, /learn URL to learn a website, or /learnfile with an attachment. Learning can ask for approval before saving.</div>
+  </div>
+</main>
+</div>
+
+<div class="modal" id="settingsModal">
+<div class="dialog">
 <h2>Settings & learning</h2>
-<div class="field"><label>Cloudflare Worker API URL (include /api)</label><input id="apiUrl" placeholder="https://your-worker.your-subdomain.workers.dev/api"></div>
-<div class="field"><label>Optional external OpenAI-compatible API endpoint</label><input id="externalEndpoint" placeholder="Leave blank to use Cloudflare Worker AI"></div>
-<div class="field"><label>External API key (stored only in this browser)</label><input id="externalKey" type="password" placeholder="Optional"></div>
-<div class="field"><label>Model for external endpoint</label><input id="externalModel" placeholder="gpt-4o-mini"></div>
-<div class="field"><label>Knowledge learning mode</label><div class="learnmode"><label><input type="radio" name="learnMode" value="auto"> Automatic save</label><label><input type="radio" name="learnMode" value="approval"> Ask before saving</label></div></div>
-<p class="notice">Cloudflare Worker secrets belong on the server, not in this page. The optional external API key is kept in this browser's local storage and is not sent to this project's Worker.</p>
-<div class="dialog-foot"><button class="secondary" id="closeSettings">Cancel</button><button id="saveSettings">Save settings</button></div>
-</div></div>
-<div class="modal" id="approvalModal"><div class="dialog"><h2>Save learned knowledge?</h2><div id="approvalPreview"></div><div class="dialog-foot"><button class="secondary" id="rejectSave">Don't save</button><button id="approveSave">Save knowledge</button></div></div></div>
+<div class="field">
+<label>Cloudflare Worker API URL</label>
+<input id="apiUrl" placeholder="https://your-worker.your-subdomain.workers.dev">
+</div>
+<div class="field">
+<label>Optional external OpenAI-compatible API endpoint</label>
+<input id="externalEndpoint" placeholder="Leave blank to use Cloudflare Worker AI">
+</div>
+<div class="field">
+<label>External API key (stored only in this browser)</label>
+<input id="externalKey" type="password" placeholder="Optional">
+</div>
+<div class="field">
+<label>Model for external endpoint</label>
+<input id="externalModel" placeholder="gpt-4o-mini">
+</div>
+<div class="field">
+<label>Knowledge learning mode</label>
+<div class="learnmode">
+<label><input type="radio" name="learnMode" value="auto"> Automatic save</label>
+<label><input type="radio" name="learnMode" value="approval"> Ask before saving</label>
+</div>
+</div>
+<p class="notice">Cloudflare Worker secrets belong on the server, not in this page. The optional external API key is stored in this browser's local storage. It is not sent to this project's Worker.</p>
+<div class="dialog-foot">
+<button class="secondary" id="closeSettings">Cancel</button>
+<button id="saveSettings">Save settings</button>
+</div>
+</div>
+</div>
+
+<div class="modal" id="approvalModal">
+<div class="dialog">
+<h2>Save learned knowledge?</h2>
+<div id="approvalPreview"></div>
+<div class="dialog-foot">
+<button class="secondary" id="rejectSave">Don't save</button>
+<button id="approveSave">Save knowledge</button>
+</div>
+</div>
+</div>
+
 <script>
 (()=>{'use strict';
-const $=id=>document.getElementById(id), LS='aplusgpt_upgrade_v1';
-let cfg={apiUrl:'',externalEndpoint:'',externalKey:'',externalModel:'gpt-4o-mini',learnMode:'approval'};
-let chats=[],current=[],knowledge=[],pendingLearn=null,attachments=[];
-try{const x=JSON.parse(localStorage.getItem(LS)||'{}');cfg={...cfg,...x.cfg};chats=x.chats||[];knowledge=x.knowledge||[];current=chats[0]?.messages||[]}catch{}
-function persist(){try{localStorage.setItem(LS,JSON.stringify({cfg,chats:[{id:'main',messages:current}],knowledge}))}catch(e){setStatus('Local storage full — export your backup.','error')};$('kbCount').textContent=knowledge.length}
-function setStatus(s,kind=''){ $('status').innerHTML='Backend: <b>'+esc(s)+'</b><br>Knowledge: <b id="kbCount">'+knowledge.length+'</b> saved entries';}
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function md(s){let t=esc(s);t=t.replace(/```([\s\S]*?)```/g,'<pre>$1</pre>').replace(/^### (.*)$/gm,'<h3>$1</h3>').replace(/^## (.*)$/gm,'<h2>$1</h2>').replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>').replace(/\*(.*?)\*/g,'<em>$1</em>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\n/g,'<br>');return t}
-function render(){const box=$('messages');if(!current.length){box.innerHTML='<div class="welcome"><h1>What shall we explore?</h1><p>Ask naturally in Hindi, Hinglish or English. Research the web, learn from a URL or document, and keep useful knowledge.</p><div class="chips"><button data-prompt="Research the latest developments in renewable energy and cite sources">Research a topic</button><button data-prompt="Learn this website: https://en.wikipedia.org/wiki/Artificial_intelligence">Learn a website</button><button data-prompt="Explain quantum computing in simple Hinglish">Ask a question</button></div></div>';return}
-box.innerHTML=current.map(m=>`<div class="msg ${m.role}"><div class="avatar">${m.role==='user'?'U':'A+'}</div><div class="body">${md(m.content)}${m.sources?.length?'<div class="sources"><b>Sources</b>'+m.sources.map(s=>`<a target="_blank" rel="noopener" href="${esc(s.url)}">${esc(s.title||s.url)}</a>`).join('')+'</div>':''}<div class="meta">${m.meta||''}</div></div></div>`).join('');box.scrollTop=box.scrollHeight}
-function add(role,content,extra={}){current.push({role,content,...extra});persist();render()}
-async function request(path,body){if(!cfg.apiUrl)throw Error('Set your Cloudflare Worker API URL in Settings first.');const r=await fetch(cfg.apiUrl.replace(/\/$/,'')+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({error:'Invalid server response'}));if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d}
-function intent(q){if(/^\/research\s+/i.test(q))return {type:'research',q:q.replace(/^\/research\s+/i,'')};if(/^research\s+/i.test(q))return {type:'research',q:q.replace(/^research\s+/i,'')};const u=q.match(/https?:\/\/[^\s]+/);if(u&&/(learn|website|site|seekh|padh)/i.test(q))return{type:'learn',url:u[0].replace(/[),.;]+$/,'')};if(/^\/learn\s+/i.test(q)&&u)return{type:'learn',url:u[0]};if(/^\/learnfile/i.test(q))return{type:'learnfile'};return{type:'chat'}}
-async function externalChat(messages){const r=await fetch(cfg.externalEndpoint,{method:'POST',headers:{'content-type':'application/json',...(cfg.externalKey?{authorization:'Bearer '+cfg.externalKey}:{})},body:JSON.stringify({model:cfg.externalModel||'gpt-4o-mini',messages})});const d=await r.json();if(!r.ok)throw Error(d.error?.message||'External API HTTP '+r.status);return d.choices?.[0]?.message?.content||'No response from model.'}
-async function send(){const q=$('prompt').value.trim();if(!q&&!attachments.length)return;const files=attachments.slice();attachments=[];$('prompt').value='';$('fileInput').value='';add('user',q+(files.length?'\n\nAttached: '+files.map(f=>f.name).join(', '):''));const loading={role:'assistant',content:'Thinking…'};current.push(loading);render();$('sendBtn').disabled=true;
-try{const it=intent(q);let out;
-if(it.type==='learnfile'){if(!files.length)throw Error('Attach a supported text file first.');const f=files[0];if(!f.text)throw Error('This file type is not parsed in the browser build. Use TXT, MD, CSV, JSON, HTML, XML, JS or PY.');out=await request('/learn',{title:f.name,text:f.text,sourceUrl:'file://'+encodeURIComponent(f.name),mode:cfg.learnMode});}
-else if(it.type==='learn'){out=await request('/learn',{url:it.url,mode:cfg.learnMode});}
-else if(it.type==='research'){out=await request('/research',{query:it.q});}
-else if(cfg.externalEndpoint && !cfg.apiUrl){const context=knowledge.slice(-8).map(k=>`[Saved knowledge: ${k.title}]\n${k.summary}`).join('\n\n');out={answer:await externalChat([{role:'system',content:'You are A+ GPT. Be accurate, admit uncertainty, and use saved context when relevant:\n'+context},...current.filter(m=>m.role!=='assistant'||m.content!=='Thinking…').slice(-16).map(m=>({role:m.role,content:m.content}))])};}
-else {const matches=knowledge.filter(k=>(k.title+' '+k.summary+' '+(k.keywords||[]).join(' ')).toLowerCase().includes(q.toLowerCase().split(/\s+/)[0]||'___')).slice(0,3);out=await request('/chat',{message:q,history:current.filter(m=>m.content!=='Thinking…').slice(-14).map(m=>({role:m.role,content:m.content})),knowledge:matches,mode:cfg.learnMode});}
-current.pop();
-if(out.pendingApproval){pendingLearn=out;showApproval(out);add('assistant',out.message||'Content ready for approval.');}
-else{if(out.saved){knowledge.unshift(out.entry||out.saved);persist()}add('assistant',out.answer||out.summary||out.message||JSON.stringify(out),{sources:out.sources||[] ,meta:out.saved?'Saved to knowledge':' '})}
-}catch(e){current.pop();add('assistant','⚠️ '+e.message+'\n\nCheck Settings → Worker API URL and confirm the Worker is deployed.')}
-finally{$('sendBtn').disabled=false;$('prompt').focus()}}
-function showApproval(d){$('approvalPreview').innerHTML='<p><b>'+esc(d.entry?.title||d.title||'Learned content')+'</b></p><p class="notice">'+esc((d.entry?.summary||d.summary||'').slice(0,1800))+'</p>';$('approvalModal').classList.add('open')}
-$('approveSave').onclick=()=>{if(pendingLearn){request('/knowledge/save',{entry:pendingLearn.entry}).then(d=>{knowledge.unshift(d.entry||pendingLearn.entry);persist();add('assistant','Saved to your knowledge base: '+(pendingLearn.entry.title||'New entry'))}).catch(e=>add('assistant','Save failed: '+e.message));}pendingLearn=null;$('approvalModal').classList.remove('open')};
-$('rejectSave').onclick=()=>{$('approvalModal').classList.remove('open');pendingLearn=null;add('assistant','Okay, I did not save that content.')};
-$('sendBtn').onclick=send;$('prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});$('prompt').addEventListener('input',e=>{e.target.style.height='auto';e.target.style.height=Math.min(160,e.target.scrollHeight)+'px'});
-$('messages').addEventListener('click',e=>{const b=e.target.closest('[data-prompt]');if(b){$('prompt').value=b.dataset.prompt;send()}});
-$('newChat').onclick=()=>{current=[];persist();render()};$('clearBtn').onclick=()=>{if(confirm('Clear this chat?')){current=[];persist();render()}};
-function openSettings(){$('apiUrl').value=cfg.apiUrl;$('externalEndpoint').value=cfg.externalEndpoint;$('externalKey').value=cfg.externalKey;$('externalModel').value=cfg.externalModel;document.querySelector(`input[name=learnMode][value="${cfg.learnMode}"]`).checked=true;$('settingsModal').classList.add('open')}
-$('settingsOpen').onclick=openSettings;$('mobileSettings').onclick=openSettings;$('closeSettings').onclick=()=>$('settingsModal').classList.remove('open');$('saveSettings').onclick=()=>{cfg.apiUrl=$('apiUrl').value.trim();cfg.externalEndpoint=$('externalEndpoint').value.trim();cfg.externalKey=$('externalKey').value;cfg.externalModel=$('externalModel').value.trim();cfg.learnMode=document.querySelector('input[name=learnMode]:checked').value;persist();$('settingsModal').classList.remove('open');checkHealth()};
-$('attachBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{for(const f of e.target.files){const textTypes=/\.(txt|md|csv|json|html|xml|log|js|py)$/i;if(f.size>2*1024*1024){alert(f.name+' exceeds 2 MB');continue}if(!textTypes.test(f.name)){attachments.push({name:f.name,text:null});continue}attachments.push({name:f.name,text:await f.text()})}if(attachments.length)$('prompt').placeholder=attachments.length+' file(s) attached — ask /learnfile';};
-$('exportBtn').onclick=()=>{const blob=new Blob([JSON.stringify({version:1,knowledge},null,2)],{type:'application/json'});download(blob,'aplus-knowledge-backup.json')};
-$('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d.knowledge))throw Error('Invalid backup');knowledge=[...d.knowledge,...knowledge];persist();alert('Knowledge imported.')}catch(err){alert(err.message)}};
-function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-async function checkHealth(){if(!cfg.apiUrl){setStatus('not configured');return}try{const r=await fetch(cfg.apiUrl.replace(/\/$/,'')+'/health');const d=await r.json();setStatus(d.status==='ok'?'connected':'unavailable')}catch{setStatus('offline / URL incorrect')}}
-persist();render();checkHealth();
+
+const $=id=>document.getElementById(id);
+const SHARED_KEY='aplusgpt_shared_memory_v1';
+const OLD_APP_KEY='aplusgpt_upgrade_v1';
+const OLD_STORAGE_KEY='aplusgpt_storage_v3';
+
+let cfg={apiUrl:'https://aplus-gpt-api.agneaditya55.workers.dev',externalEndpoint:'',externalKey:'',externalModel:'gpt-4o-mini',learnMode:'approval'};
+let chats=[];
+let currentId='';
+let current=[];
+let knowledge=[];
+let memory={facts:[]};
+let stats={messagesTotal:0,researchCount:0,learnCount:0,topicsLearned:0};
+let pendingLearn=null;
+let attachments=[];
+let storageReady=false;
+
+function makeId(){
+  return 'chat_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
+}
+function esc(s){
+  return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function safeParse(raw){
+  try{return raw?JSON.parse(raw):null}catch{return null}
+}
+function normaliseMessage(m){
+  if(!m||typeof m!=='object')return null;
+  return {role:m.role==='user'?'user':'assistant',content:String(m.content??''),sources:Array.isArray(m.sources)?m.sources:[],meta:String(m.meta??'')};
+}
+function normaliseChat(c,index){
+  const messages=Array.isArray(c?.messages)?c.messages.map(normaliseMessage).filter(Boolean):[];
+  return {
+    id:String(c?.id||makeId()),
+    title:String(c?.title||'Chat '+(index+1)),
+    messages,
+    createdAt:c?.createdAt||c?.created_at||Date.now(),
+    updatedAt:c?.updatedAt||c?.updated_at||Date.now()
+  };
+}
+function mergeUnique(list){
+  const seen=new Set();
+  return list.filter(item=>{
+    const key=String(item?.id||item?.title||'')+'|'+String(item?.summary||item?.content||'');
+    if(seen.has(key))return false;
+    seen.add(key);return true;
+  });
+}
+function loadAll(){
+  const shared=safeParse(localStorage.getItem(SHARED_KEY))||{};
+  const oldApp=safeParse(localStorage.getItem(OLD_APP_KEY))||{};
+  const oldStorage=safeParse(localStorage.getItem(OLD_STORAGE_KEY))||{};
+
+  cfg={...cfg,...(shared.cfg||{}),...(oldApp.cfg||{})};
+
+  const sharedChats=Array.isArray(shared.chats)?shared.chats:[];
+  const appChats=Array.isArray(oldApp.chats)?oldApp.chats:[];
+  const storageChats=Array.isArray(oldStorage.chats)?oldStorage.chats:[];
+  const allChats=[...sharedChats,...appChats,...storageChats].map(normaliseChat);
+  chats=mergeUnique(allChats);
+
+  if(!chats.length){
+    chats=[normaliseChat({id:makeId(),title:'New chat',messages:[]},0)];
+  }
+
+  currentId=shared.currentId||oldApp.currentId||chats[0].id;
+  if(!chats.some(c=>c.id===currentId))currentId=chats[0].id;
+  current=chats.find(c=>c.id===currentId)?.messages||[];
+
+  const oldKnowledge=[
+    ...(Array.isArray(shared.knowledge)?shared.knowledge:[]),
+    ...(Array.isArray(oldApp.knowledge)?oldApp.knowledge:[]),
+    ...(Array.isArray(oldStorage.knowledge)?oldStorage.knowledge:[])
+  ];
+  knowledge=mergeUnique(oldKnowledge);
+
+  memory={
+    ...(oldStorage.memory||{}),
+    ...(shared.memory||{})
+  };
+  if(!Array.isArray(memory.facts))memory.facts=[];
+
+  stats={
+    ...(oldStorage.stats||{}),
+    ...(shared.stats||{})
+  };
+
+  storageReady=true;
+}
+function activeChat(){
+  return chats.find(c=>c.id===currentId);
+}
+function saveAll(){
+  const c=activeChat();
+  if(c){
+    c.messages=current;
+    c.updatedAt=Date.now();
+  }
+
+  const data={
+    version:1,
+    cfg,
+    chats,
+    currentId,
+    knowledge,
+    memory,
+    stats,
+    updatedAt:new Date().toISOString()
+  };
+
+  try{
+    const serialized=JSON.stringify(data);
+    localStorage.setItem(SHARED_KEY,serialized);
+    const check=localStorage.getItem(SHARED_KEY);
+    if(check!==serialized)throw new Error('Storage verification failed');
+    const parsed=JSON.parse(check);
+    if(!Array.isArray(parsed.chats)||!Array.isArray(parsed.knowledge))throw new Error('Saved data verification failed');
+    $('kbCount').textContent=knowledge.length;
+    $('chatCount').textContent=chats.length;
+    return true;
+  }catch(e){
+    console.error('A+ GPT storage error:',e);
+    setStatus('Storage error — export a backup','error');
+    return false;
+  }
+}
+function setStatus(s){
+  $('status').innerHTML='Backend: <b>'+esc(s)+'</b><br>Knowledge: <b id="kbCount">'+knowledge.length+'</b> saved entries';
+}
+function md(s){
+  let t=esc(s);
+  t=t.replace(/```([\s\S]*?)```/g,'<pre>$1</pre>');
+  t=t.replace(/^### (.*)$/gm,'<h3>$1</h3>');
+  t=t.replace(/^## (.*)$/gm,'<h2>$1</h2>');
+  t=t.replace(/^# (.*)$/gm,'<h2>$1</h2>');
+  t=t.replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>');
+  t=t.replace(/\*(.*?)\*/g,'<em>$1</em>');
+  t=t.replace(/`([^`]+)`/g,'<code>$1</code>');
+  t=t.replace(/\n/g,'<br>');
+  return t;
+}
+function welcomeHTML(){
+  return `<div class="welcome">
+  <h1>What shall we explore?</h1>
+  <p>Ask naturally in Hindi, Hinglish or English. Research the web, learn from a URL or document, and keep useful knowledge.</p>
+  <div class="chips">
+  <button data-prompt="Research the latest developments in renewable energy and cite sources">Research a topic</button>
+  <button data-prompt="Learn this website: https://en.wikipedia.org/wiki/Artificial_intelligence">Learn a website</button>
+  <button data-prompt="Explain quantum computing in simple Hinglish">Ask a question</button>
+  </div></div>`;
+}
+function render(){
+  const box=$('messages');
+  if(!current.length){box.innerHTML=welcomeHTML();}
+  else{
+    box.innerHTML=current.map(m=>`
+      <div class="msg ${m.role}">
+        <div class="avatar">${m.role==='user'?'U':'A+'}</div>
+        <div class="body">
+          ${md(m.content)}
+          ${m.sources?.length?'<div class="sources"><b>Sources</b>'+m.sources.map(s=>`<a target="_blank" rel="noopener noreferrer" href="${esc(s.url)}">${esc(s.title||s.url)}</a>`).join('')+'</div>':''}
+          <div class="meta">${esc(m.meta||'')}</div>
+        </div>
+      </div>`).join('');
+    box.scrollTop=box.scrollHeight;
+  }
+  const c=activeChat();
+  $('currentTitle').textContent='/ '+(c?.title||'New chat');
+  renderChatList();
+}
+function renderChatList(){
+  const query=$('chatSearch').value.trim().toLowerCase();
+  const filtered=[...chats].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).filter(c=>{
+    if(!query)return true;
+    return c.title.toLowerCase().includes(query)||c.messages.some(m=>m.content.toLowerCase().includes(query));
+  });
+  $('chatCount').textContent=chats.length;
+  $('chatList').innerHTML=filtered.map(c=>`
+    <div class="chat-item ${c.id===currentId?'active':''}">
+      <button class="chat-select" data-chat="${esc(c.id)}" title="${esc(c.title)}">${esc(c.title||'Untitled chat')}</button>
+      <div class="chat-tools">
+        <button data-rename="${esc(c.id)}" title="Rename">✎</button>
+        <button data-delete="${esc(c.id)}" title="Delete">×</button>
+      </div>
+    </div>`).join('')||'<div class="notice">No matching chats.</div>';
+}
+function add(role,content,extra={}){
+  current.push({role,content,...extra});
+  if(role==='user')stats.messagesTotal=(stats.messagesTotal||0)+1;
+  const c=activeChat();
+  if(c&&c.title==='New chat'&&role==='user'){
+    c.title=String(content).replace(/\s+/g,' ').slice(0,38)||'New chat';
+  }
+  saveAll();
+  render();
+}
+function newChat(){
+  const c={id:makeId(),title:'New chat',messages:[],createdAt:Date.now(),updatedAt:Date.now()};
+  chats.unshift(c);
+  currentId=c.id;
+  current=c.messages;
+  saveAll();
+  render();
+  closeSidebar();
+  $('prompt').focus();
+}
+function switchChat(id){
+  const c=chats.find(x=>x.id===id);
+  if(!c)return;
+  currentId=id;
+  current=c.messages;
+  saveAll();
+  render();
+  closeSidebar();
+}
+function renameChat(id){
+  const c=chats.find(x=>x.id===id);
+  if(!c)return;
+  const name=prompt('Enter a name for this chat:',c.title);
+  if(name===null)return;
+  const clean=name.trim().slice(0,80);
+  if(!clean){alert('Chat name cannot be empty.');return;}
+  c.title=clean;
+  c.updatedAt=Date.now();
+  saveAll();
+  render();
+}
+function deleteChat(id){
+  const c=chats.find(x=>x.id===id);
+  if(!c)return;
+  if(!confirm('Delete chat "'+c.title+'"? This cannot be undone unless you have a backup.'))return;
+  chats=chats.filter(x=>x.id!==id);
+  if(!chats.length)chats=[{id:makeId(),title:'New chat',messages:[],createdAt:Date.now(),updatedAt:Date.now()}];
+  if(currentId===id){
+    currentId=chats[0].id;
+    current=chats[0].messages;
+  }
+  saveAll();
+  render();
+}
+async function request(path,body){
+  if(!cfg.apiUrl)throw Error('Set your Cloudflare Worker API URL in Settings first.');
+  const base=cfg.apiUrl.trim().replace(/\/+$/,'');
+  const r=await fetch(base+path,{
+    method:'POST',
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify(body)
+  });
+  const d=await r.json().catch(()=>({error:'Invalid server response'}));
+  if(!r.ok)throw Error(d.error||d.message||'HTTP '+r.status);
+  return d;
+}
+function intent(q){
+  if(/^\/research\s+/i.test(q))return{type:'research',q:q.replace(/^\/research\s+/i,'')};
+  if(/^research\s+/i.test(q))return{type:'research',q:q.replace(/^research\s+/i,'')};
+  const u=q.match(/https?:\/\/[^\s]+/);
+  if(u&&/(learn|website|site|seekh|padh)/i.test(q))return{type:'learn',url:u[0].replace(/[),.;]+$/,'')};
+  if(/^\/learn\s+/i.test(q)&&u)return{type:'learn',url:u[0].replace(/[),.;]+$/,'')};
+  if(/^\/learnfile/i.test(q))return{type:'learnfile'};
+  return{type:'chat'};
+}
+async function externalChat(messages){
+  const r=await fetch(cfg.externalEndpoint,{
+    method:'POST',
+    headers:{'content-type':'application/json',...(cfg.externalKey?{authorization:'Bearer '+cfg.externalKey}:{})},
+    body:JSON.stringify({model:cfg.externalModel||'gpt-4o-mini',messages})
+  });
+  const d=await r.json();
+  if(!r.ok)throw Error(d.error?.message||'External API HTTP '+r.status);
+  return d.choices?.[0]?.message?.content||'No response from model.';
+}
+async function send(){
+  const q=$('prompt').value.trim();
+  if(!q&&!attachments.length)return;
+
+  const files=attachments.slice();
+  attachments=[];
+  $('prompt').value='';
+  $('prompt').style.height='auto';
+  $('fileInput').value='';
+  $('prompt').placeholder='Message A+ GPT… (type /research, /learn URL, /learnfile)';
+
+  add('user',q+(files.length?'\n\nAttached: '+files.map(f=>f.name).join(', '):''));
+  current.push({role:'assistant',content:'Thinking…'});
+  render();
+  $('sendBtn').disabled=true;
+
+  try{
+    const it=intent(q);
+    let out;
+
+    if(it.type==='learnfile'){
+      if(!files.length)throw Error('Attach a supported text file first.');
+      const f=files[0];
+      if(!f.text)throw Error('This file type is not parsed in this browser build. Use TXT, MD, CSV, JSON, HTML, XML, JS or PY.');
+      out=await request('/learn',{title:f.name,text:f.text,sourceUrl:'file://'+encodeURIComponent(f.name),mode:cfg.learnMode});
+    }else if(it.type==='learn'){
+      out=await request('/learn',{url:it.url,mode:cfg.learnMode});
+    }else if(it.type==='research'){
+      stats.researchCount=(stats.researchCount||0)+1;
+      out=await request('/research',{query:it.q});
+    }else if(cfg.externalEndpoint&&!cfg.apiUrl){
+      const context=knowledge.slice(-8).map(k=>`[Saved knowledge: ${k.title}]\n${k.summary}`).join('\n\n');
+      out={answer:await externalChat([
+        {role:'system',content:'You are A+ GPT. Be accurate, admit uncertainty, and use saved context when relevant:\n'+context},
+        ...current.filter(m=>m.content!=='Thinking…').slice(-16).map(m=>({role:m.role,content:m.content}))
+      ])};
+    }else{
+      const words=q.toLowerCase().split(/\s+/).filter(w=>w.length>3);
+      const matches=knowledge.filter(k=>{
+        const hay=(k.title+' '+k.summary+' '+(k.keywords||[]).join(' ')).toLowerCase();
+        return words.some(w=>hay.includes(w));
+      }).slice(0,5);
+      out=await request('/chat',{
+        message:q,
+        history:current.filter(m=>m.content!=='Thinking…').slice(-14).map(m=>({role:m.role,content:m.content})),
+        knowledge:matches,
+        memory:memory,
+        mode:cfg.learnMode
+      });
+    }
+
+    current.pop();
+
+    if(out.pendingApproval){
+      pendingLearn=out;
+      showApproval(out);
+      add('assistant',out.message||'Content ready for approval.');
+    }else{
+      if(out.saved){
+        const entry=out.entry||out.saved;
+        if(entry&&typeof entry==='object'){
+          knowledge.unshift(entry);
+          stats.learnCount=(stats.learnCount||0)+1;
+          stats.topicsLearned=(stats.topicsLearned||0)+1;
+        }
+        saveAll();
+      }
+      const answer=out.answer||out.summary||out.message||(typeof out==='string'?out:'The server returned no answer.');
+      add('assistant',answer,{sources:out.sources||[],meta:out.saved?'Saved to knowledge':' '});
+    }
+  }catch(e){
+    current.pop();
+    add('assistant','⚠️ '+e.message+'\n\nCheck Settings → Worker API URL and confirm that your Cloudflare Worker is deployed.');
+  }finally{
+    $('sendBtn').disabled=false;
+    $('prompt').focus();
+  }
+}
+function showApproval(d){
+  const entry=d.entry||{};
+  $('approvalPreview').innerHTML=
+    '<p><b>'+esc(entry.title||d.title||'Learned content')+'</b></p>'+
+    '<p class="notice">'+esc((entry.summary||d.summary||'').slice(0,1800))+'</p>';
+  $('approvalModal').classList.add('open');
+}
+$('approveSave').onclick=async()=>{
+  if(!pendingLearn)return;
+  const pending=pendingLearn;
+  $('approveSave').disabled=true;
+  try{
+    const d=await request('/knowledge/save',{entry:pending.entry});
+    const entry=d.entry||pending.entry;
+    if(entry)knowledge.unshift(entry);
+    stats.learnCount=(stats.learnCount||0)+1;
+    stats.topicsLearned=(stats.topicsLearned||0)+1;
+    if(!saveAll())throw Error('The browser could not verify the saved memory.');
+    add('assistant','Saved to your knowledge base: '+(entry?.title||'New entry'));
+  }catch(e){
+    add('assistant','Save failed: '+e.message);
+  }finally{
+    pendingLearn=null;
+    $('approveSave').disabled=false;
+    $('approvalModal').classList.remove('open');
+  }
+};
+$('rejectSave').onclick=()=>{
+  $('approvalModal').classList.remove('open');
+  pendingLearn=null;
+  add('assistant','Okay, I did not save that content.');
+};
+
+$('sendBtn').onclick=send;
+$('prompt').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}
+});
+$('prompt').addEventListener('input',e=>{
+  e.target.style.height='auto';
+  e.target.style.height=Math.min(160,e.target.scrollHeight)+'px';
+});
+$('messages').addEventListener('click',e=>{
+  const b=e.target.closest('[data-prompt]');
+  if(b){$('prompt').value=b.dataset.prompt;send();}
+});
+
+$('newChat').onclick=newChat;
+$('clearBtn').onclick=()=>{
+  if(confirm('Clear messages in this chat? The chat itself will remain in history.')){
+    current=[];
+    saveAll();
+    render();
+  }
+};
+$('renameCurrent').onclick=()=>renameChat(currentId);
+$('chatSearch').addEventListener('input',renderChatList);
+$('chatList').addEventListener('click',e=>{
+  const select=e.target.closest('[data-chat]');
+  const rename=e.target.closest('[data-rename]');
+  const del=e.target.closest('[data-delete]');
+  if(rename){renameChat(rename.dataset.rename);return;}
+  if(del){deleteChat(del.dataset.delete);return;}
+  if(select)switchChat(select.dataset.chat);
+});
+
+function openSettings(){
+  $('apiUrl').value=cfg.apiUrl;
+  $('externalEndpoint').value=cfg.externalEndpoint;
+  $('externalKey').value=cfg.externalKey;
+  $('externalModel').value=cfg.externalModel;
+  const mode=document.querySelector(`input[name="learnMode"][value="${cfg.learnMode}"]`);
+  if(mode)mode.checked=true;
+  $('settingsModal').classList.add('open');
+}
+$('settingsOpen').onclick=openSettings;
+$('mobileSettings').onclick=openSettings;
+$('closeSettings').onclick=()=>$('settingsModal').classList.remove('open');
+$('saveSettings').onclick=()=>{
+  cfg.apiUrl=$('apiUrl').value.trim().replace(/\/+$/,'');
+  cfg.externalEndpoint=$('externalEndpoint').value.trim();
+  cfg.externalKey=$('externalKey').value;
+  cfg.externalModel=$('externalModel').value.trim()||'gpt-4o-mini';
+  cfg.learnMode=document.querySelector('input[name="learnMode"]:checked')?.value||'approval';
+  saveAll();
+  $('settingsModal').classList.remove('open');
+  checkHealth();
+};
+
+$('attachBtn').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=async e=>{
+  for(const f of e.target.files){
+    const textTypes=/\.(txt|md|csv|json|html|xml|log|js|py)$/i;
+    if(f.size>2*1024*1024){alert(f.name+' exceeds 2 MB');continue;}
+    if(!textTypes.test(f.name)){
+      attachments.push({name:f.name,text:null});
+      continue;
+    }
+    attachments.push({name:f.name,text:await f.text()});
+  }
+  if(attachments.length)$('prompt').placeholder=attachments.length+' file(s) attached — ask /learnfile';
+};
+
+function download(blob,name){
+  const a=document.createElement('a');
+  const url=URL.createObjectURL(blob);
+  a.href=url;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$('exportBtn').onclick=()=>{
+  const backup={
+    version:1,
+    exportedAt:new Date().toISOString(),
+    cfg,
+    chats,
+    currentId,
+    knowledge,
+    memory,
+    stats
+  };
+  download(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}),'aplus-gpt-full-backup.json');
+};
+$('importBtn').onclick=()=>$('importFile').click();
+$('importFile').onchange=async e=>{
+  const f=e.target.files?.[0];
+  if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());
+    if(!Array.isArray(d.knowledge)&&!Array.isArray(d.chats))throw Error('Invalid A+ GPT backup file.');
+    if(Array.isArray(d.chats))chats=mergeUnique([...d.chats.map(normaliseChat),...chats]);
+    if(Array.isArray(d.knowledge))knowledge=mergeUnique([...d.knowledge,...knowledge]);
+    if(d.memory&&typeof d.memory==='object'){
+      memory={...memory,...d.memory};
+      if(!Array.isArray(memory.facts))memory.facts=[];
+    }
+    if(d.stats)stats={...stats,...d.stats};
+    if(d.cfg)cfg={...cfg,...d.cfg};
+    if(d.currentId&&chats.some(c=>c.id===d.currentId))currentId=d.currentId;
+    current=activeChat()?.messages||[];
+    if(!saveAll())throw Error('Import could not be verified in browser storage.');
+    render();
+    alert('Backup imported and verified.');
+  }catch(err){alert(err.message);}
+  e.target.value='';
+};
+
+$('storageBtn').onclick=()=>{location.href='storage.html';};
+
+function openSidebar(){
+  $('sidebar').classList.add('open');
+  $('mobileOverlay').classList.add('open');
+}
+function closeSidebar(){
+  $('sidebar').classList.remove('open');
+  $('mobileOverlay').classList.remove('open');
+}
+$('menuBtn').onclick=openSidebar;
+$('mobileOverlay').onclick=closeSidebar;
+
+async function checkHealth(){
+  if(!cfg.apiUrl){setStatus('not configured');return;}
+  try{
+    const r=await fetch(cfg.apiUrl.replace(/\/+$/,'')+'/health');
+    const d=await r.json();
+    setStatus(d.status==='ok'?'connected':'unavailable');
+  }catch{
+    setStatus('offline / URL incorrect');
+  }
+}
+
+/* Load old data, migrate into shared storage, then verify the new key. */
+try{
+  loadAll();
+  if(!saveAll())throw new Error('Could not verify shared storage.');
+  render();
+  checkHealth();
+}catch(e){
+  console.error(e);
+  setStatus('Storage could not be initialized');
+  render();
+  alert('A+ GPT could not initialize browser storage. Your previous storage keys have not been deleted. Export or back up your old data before trying again.');
+}
+
 })();
-</script></body></html>
+</script>
+</body>
+</html>
