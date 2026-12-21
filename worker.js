@@ -1339,8 +1339,27 @@ async function route(req, env) {
     }, 404);
 
   } catch (error) {
+    const errorName = String(error?.name || "Error");
+    const errorMessage = String(
+      error?.message || "Unknown server error."
+    ).slice(0, 2000);
+
+    const errorStack = String(
+      error?.stack || "Stack trace unavailable."
+    ).slice(0, 5000);
+
+    // Diagnostic logging: never log passwords, tokens or request bodies.
+    console.error("A+ GPT SERVER DIAGNOSTIC", {
+      path,
+      errorName,
+      errorMessage,
+      errorStack,
+      timestamp: new Date().toISOString()
+    });
+
     return json({
-      error: error?.message || "Server error."
+      error: errorMessage,
+      errorName
     }, 500);
   }
 }
