@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>A+ GPT</title>
+<style>
+  :root {
+    --bg: #212121; --bg-sidebar: #171717; --bg-hover: #2f2f2f;
+    --bg-input: #2f2f2f; --bg-user: #2f2f2f;
+    --text: #ececec; --text-dim: #b4b4b4;
+    --accent: #10a37f; --border: #3d3d3d; --code-bg: #0d0d0d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100vh; height: 100dvh;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--text); overflow: hidden;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body { display: flex; }
+
+  #sidebar {
+    width: 260px; background: var(--bg-sidebar);
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--border);
+    transition: margin-left 0.25s ease;
+    flex-shrink: 0;
+  }
+  #sidebar.hidden { margin-left: -260px; }
+  .sidebar-header {
+    padding: 12px 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 10px; }
+  .brand-dot {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(135deg, #10a37f, #0d8c6d);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: white;
+  }
+  #closeSidebar {
+    background: transparent; border: none; color: var(--text-dim);
+    cursor: pointer; font-size: 16px; padding: 6px 8px;
+    border-radius: 6px; line-height: 1;
+  }
+  #closeSidebar:hover { color: var(--text); background: var(--bg-hover); }
+  .new-chat-btn {
+    margin: 12px; padding: 10px 14px;
+    background: transparent; border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; cursor: pointer;
+    font-size: 14px; display: flex; align-items: center; gap: 8px;
+  }
+  .new-chat-btn:hover { background: var(--bg-hover); }
+  .chat-list { flex: 1; overflow-y: auto; padding: 0 8px; }
+  .chat-item {
+    padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    font-size: 14px; color: var(--text-dim);
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 2px; overflow: hidden;
+  }
+  .chat-item:hover, .chat-item.active { background: var(--bg-hover); color: var(--text); }
+  .chat-item .delete-btn {
+    background: none; border: none; color: var(--text-dim);
+    cursor: pointer; padding: 2px 4px; font-size: 16px;
+    display: none; line-height: 1;
+  }
+  .chat-item:hover .delete-btn { display: block; }
+  .chat-item .delete-btn:hover { color: #ff6b6b; }
+  .chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .sidebar-footer {
+    padding: 10px; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .footer-btn {
+    padding: 8px 10px; background: transparent; border: none;
+    color: var(--text-dim); cursor: pointer; text-align: left;
+    border-radius: 6px; font-size: 13px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .footer-btn:hover { background: var(--bg-hover); color: var(--text); }
+
+  #sidebar-backdrop {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.5); z-index: 99;
+  }
+
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    padding: 10px 16px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; background: var(--bg);
+  }
+  .topbar-title { font-weight: 500; font-size: 15px; flex: 1; }
+  .icon-btn {
+    background: transparent; border: none; color: var(--text);
+    cursor: pointer; padding: 6px; border-radius: 6px;
+    font-size: 18px; display: flex; align-items: center;
+    justify-content: center; line-height: 1;
+  }
+  .icon-btn:hover { background: var(--bg-hover); }
+
+  .storage-badge {
+    font-size: 10px; padding: 2px 7px; border-radius: 4px;
+    background: var(--bg-hover); color: var(--text-dim);
+    font-weight: 500; white-space: nowrap; cursor: help; flex-shrink: 0;
+  }
+  .storage-badge.ok { color: var(--accent); }
+  .storage-badge.warn { color: #f0ad4e; }
+  .storage-badge.error { color: #ff6b6b; }
+
+  #messages {
+    flex: 1; overflow-y: auto; padding: 20px;
+    display: flex; flex-direction: column; gap: 16px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .msg {
+    display: flex; gap: 12px; max-width: 800px;
+    margin: 0 auto; width: 100%;
+  }
+  .msg.user { flex-direction: row-reverse; }
+  .msg .avatar {
+    width: 30px; height: 30px; border-radius: 50%;
+    flex-shrink: 0; display: flex; align-items: center;
+    justify-content: center; font-size: 11px; font-weight: 700;
+  }
+  .msg.assistant .avatar { background: var(--accent); color: white; }
+  .msg.user .avatar { background: #5a5a5a; color: white; }
+  .msg .content {
+    flex: 1; min-width: 0; line-height: 1.6; font-size: 15px;
+    word-wrap: break-word;
+  }
+  .msg.user .content {
+    background: var(--bg-user); padding: 10px 14px;
+    border-radius: 16px; max-width: 70%; flex: 0 1 auto;
+  }
+  .msg .content p { margin: 6px 0; }
+  .msg .content pre {
+    background: var(--code-bg); padding: 12px; border-radius: 8px;
+    overflow-x: auto; margin: 8px 0; font-size: 13px;
+    border: 1px solid var(--border);
+  }
+  .msg .content code {
+    background: var(--code-bg); padding: 2px 6px;
+    border-radius: 4px; font-size: 13px;
+    font-family: 'Monaco', 'Menlo', monospace;
+  }
+  .msg .content pre code { background: none; padding: 0; }
+  .msg .content ul, .msg .content ol { margin: 8px 0; padding-left: 24px; }
+  .msg .content li { margin: 4px 0; }
+  .msg .content h1, .msg .content h2, .msg .content h3 { margin: 12px 0 6px; }
+  .msg .content a { color: #58a6ff; }
+  .msg .content strong { font-weight: 600; }
+
+  .research-panel {
+    margin: 10px 0; padding: 10px 12px;
+    background: #1a1a1a; border: 1px solid #333;
+    border-radius: 10px; font-size: 12px;
+  }
+  .research-header {
+    display: flex; align-items: center; gap: 6px;
+    font-weight: 600; color: var(--text); margin-bottom: 6px; font-size: 13px;
+  }
+  .research-status { font-size: 11px; color: var(--accent); margin-bottom: 6px; }
+  .research-sources { display: flex; flex-direction: column; gap: 4px; }
+  .research-source {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; padding: 3px 0; color: var(--text-dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .research-source.fetching { color: #f0ad4e; }
+  .research-source.done { color: var(--accent); }
+  .research-source.error { color: #ff6b6b; }
+
+  .attachments-preview {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+  }
+  .attachment-chip {
+    background: var(--bg-hover); border: 1px solid var(--border);
+    padding: 6px 10px; border-radius: 8px; font-size: 12px;
+    display: flex; align-items: center; gap: 6px;
+    max-width: 220px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .attachment-chip button {
+    background: none; border: none; color: var(--text-dim);
+    cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px;
+  }
+  .attachment-chip button:hover { color: #ff6b6b; }
+
+  #composer {
+    padding: 12px 20px 24px; background: var(--bg);
+    padding-bottom: max(24px, env(safe-area-inset-bottom, 24px));
+  }
+  .composer-inner {
+    max-width: 800px; margin: 0 auto;
+    background: var(--bg-input); border-radius: 16px;
+    padding: 8px 10px; display: flex; align-items: flex-end;
+    gap: 6px; border: 1px solid var(--border);
+  }
+  #input {
+    flex: 1; background: transparent; border: none;
+    color: var(--text); resize: none; font-family: inherit;
+    font-size: 15px; line-height: 1.5; padding: 8px 4px;
+    max-height: 200px; outline: none;
+  }
+  #input::placeholder { color: var(--text-dim); }
+  .send-btn {
+    background: var(--accent); color: white; border: none;
+    border-radius: 10px; width: 36px; height: 36px;
+    cursor: pointer; display: flex; align-items: center;
+    justify-content: center; font-size: 16px; flex-shrink: 0;
+  }
+  .send-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .send-btn:hover:not(:disabled) { background: #0d8c6d; }
+
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+    display: none; align-items: center; justify-content: center;
+    z-index: 100; padding: 20px;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; width: 100%; max-width: 850px;
+    max-height: 90vh; display: flex; flex-direction: column;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+  }
+  .modal-header {
+    padding: 16px 20px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .modal-header h2 { font-size: 16px; font-weight: 600; }
+  .modal-body { padding: 20px; overflow-y: auto; flex: 1; }
+  .modal-body label {
+    display: block; font-size: 13px; color: var(--text-dim);
+    margin-bottom: 6px; margin-top: 14px; font-weight: 500;
+  }
+  .modal-body label:first-child { margin-top: 0; }
+  .modal-body input, .modal-body textarea {
+    width: 100%; padding: 10px 12px; background: var(--bg-input);
+    border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); font-size: 14px; font-family: inherit; outline: none;
+  }
+  .modal-body input:focus, .modal-body textarea:focus { border-color: var(--accent); }
+  .modal-body textarea {
+    font-family: 'Monaco', 'Menlo', monospace; font-size: 12px;
+    min-height: 420px; resize: vertical; line-height: 1.5;
+  }
+  .modal-footer {
+    padding: 12px 20px; border-top: 1px solid var(--border);
+    display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;
+  }
+  .btn {
+    padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: transparent; color: var(--text); cursor: pointer;
+    font-size: 13px; font-weight: 500;
+  }
+  .btn:hover { background: var(--bg-hover); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: white; }
+  .btn-primary:hover { background: #0d8c6d; }
+  .btn-danger { color: #ff6b6b; border-color: #ff6b6b; }
+  .btn-danger:hover { background: rgba(255,107,107,0.1); }
+
+  .diag-box {
+    background: #1a1a1a; border: 1px solid #333;
+    padding: 10px 12px; border-radius: 8px;
+    font-size: 11px; font-family: 'Monaco', 'Menlo', monospace;
+    margin-top: 14px; line-height: 1.6; color: var(--text-dim);
+  }
+  .diag-box b { color: var(--text); }
+
+  .typing { display: inline-flex; gap: 4px; align-items: center; padding: 8px 0; }
+  .typing span {
+    width: 6px; height: 6px; background: var(--text-dim);
+    border-radius: 50%; animation: bounce 1.4s infinite;
+  }
+  .typing span:nth-child(2) { animation-delay: 0.2s; }
+  .typing span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes bounce {
+    0%, 80%, 100% { transform: scale(0.6); opacity: 0.5; }
+    40% { transform: scale(1); opacity: 1; }
+  }
+
+  .empty-state {
+    text-align: center; padding: 60px 20px; color: var(--text-dim);
+    max-width: 500px; margin: 0 auto;
+  }
+  .empty-state .icon { font-size: 40px; margin-bottom: 16px; }
+  .empty-state h2 { font-size: 22px; margin-bottom: 8px; color: var(--text); font-weight: 600; }
+  .empty-state p { font-size: 14px; line-height: 1.6; }
+  .empty-state .tips {
+    margin-top: 20px; text-align: left; background: var(--bg-input);
+    padding: 14px 18px; border-radius: 10px; font-size: 13px;
+  }
+  .empty-state .tips div { margin: 6px 0; }
+
+  .file-downloads { margin-top: 10px; }
+
+  .error-banner {
+    background: #4a1f1f; color: #ffb3b3;
+    padding: 8px 12px; border-bottom: 1px solid #6a2a2a;
+    font-size: 12px; display: none;
+  }
+  .error-banner.show { display: block; }
+
+  @media (max-width: 768px) {
+    #sidebar {
+      position: fixed; top: 0; left: 0; bottom: 0;
+      width: 280px; margin-left: 0;
+      transform: translateX(0);
+      transition: transform 0.25s ease;
+      z-index: 100;
+      box-shadow: 2px 0 20px rgba(0,0,0,0.5);
+      padding-top: env(safe-area-inset-top, 0);
+    }
+    #sidebar.hidden { margin-left: 0; transform: translateX(-100%); }
+    #sidebar:not(.hidden) ~ #sidebar-backdrop { display: block; }
+    #sidebar-backdrop {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,0.5); z-index: 99;
+    }
+    .icon-btn { padding: 10px; font-size: 20px; min-width: 44px; min-height: 44px; }
+    .send-btn { width: 44px; height: 44px; font-size: 18px; }
+    #input { font-size: 16px; }
+    .msg .content { font-size: 14px; }
+    .msg.user .content { max-width: 85%; }
+    #messages { padding: 12px; gap: 12px; }
+    #composer { padding: 8px 12px 16px; padding-bottom: max(16px, env(safe-area-inset-bottom, 16px)); }
+    .topbar { padding: 8px 12px; }
+    .modal { max-height: 95vh; }
+    .modal-body textarea { min-height: 300px; font-size: 11px; }
+    .research-panel { font-size: 11px; }
+    .storage-badge { font-size: 9px; padding: 1px 5px; }
+  }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #555; }
+</style>
+</head>
+<body>
+
+<script>
+// SELF-MODIFY AUTO-APPLY — wrapped in try/catch to never crash
+(function() {
+  try {
+    if (sessionStorage.getItem('aplusgpt_applying') === '1') {
+      sessionStorage.removeItem('aplusgpt_applying');
+      return;
+    }
+    var saved = localStorage.getItem('aplusgpt_source');
+    if (saved && saved.length > 100) {
+      sessionStorage.setItem('aplusgpt_applying', '1');
+      document.open();
+      document.write(saved);
+      document.close();
+    }
+  } catch(e) {}
+})();
+</script>
+
+<aside id="sidebar">
+  <div class="sidebar-header">
+    <div class="brand">
+      <div class="brand-dot">A+</div>
+      <span>A+ GPT</span>
+    </div>
+    <button id="closeSidebar" title="Close sidebar">✕</button>
+  </div>
+  <button class="new-chat-btn" id="newChatBtn">＋ New chat</button>
+  <div class="chat-list" id="chatList"></div>
+  <div class="sidebar-footer">
+    <button class="footer-btn" id="settingsBtn">⚙️ Settings</button>
+    <button class="footer-btn" id="sourceBtn">📝 Edit Source</button>
+    <button class="footer-btn" id="exportBtn">⬇️ Export Chat</button>
+    <button class="footer-btn" id="storageBtn">🗄️ Open Storage</button>
+  </div>
+</aside>
+<div id="sidebar-backdrop"></div>
+
+<main id="main">
+  <div class="topbar">
+    <button class="icon-btn" id="toggleSidebar" title="Toggle sidebar">☰</button>
+    <div class="topbar-title">A+ GPT</div>
+    <span id="storageBadge" class="storage-badge">…</span>
+  </div>
+  <div class="error-banner" id="errorBanner"></div>
+  <div id="messages"></div>
+  <div id="composer">
+    <div class="composer-inner">
+      <button class="icon-btn" id="attachBtn" title="Attach files">📎</button>
+      <input type="file" id="fileInput" style="display:none" multiple>
+      <textarea id="input" rows="1" placeholder="Message A+ GPT..."></textarea>
+      <button class="send-btn" id="sendBtn" disabled title="Send">➤</button>
+    </div>
+  </div>
+</main>
+
+<div class="modal-overlay" id="settingsModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Settings</h2>
+      <button class="icon-btn" onclick="document.getElementById('settingsModal').classList.remove('show')">✕</button>
+    </div>
+    <div class="modal-body">
+      <label>API Endpoint (OpenAI-compatible)</label>
+      <input type="text" id="apiEndpoint" placeholder="https://api.openai.com/v1/chat/completions">
+      <label>API Key</label>
+      <input type="password" id="apiKey" placeholder="sk-... (leave empty for local mode)">
+      <label>Model</label>
+      <input type="text" id="apiModel" placeholder="gpt-4o-mini">
+      <label>CORS Proxy</label>
+      <input type="text" id="corsProxy" placeholder="https://api.allorigins.win/raw?url=">
+      <div class="diag-box" id="diagInfo">Loading...</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="document.getElementById('settingsModal').classList.remove('show')">Cancel</button>
+      <button class="btn btn-primary" id="saveSettingsBtn">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="sourceModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Edit A+ GPT Source (Self-Modify)</h2>
+      <button class="icon-btn" onclick="document.getElementById('sourceModal').classList.remove('show')">✕</button>
+    </div>
+    <div class="modal-body">
+      <textarea id="sourceEditor" spellcheck="false"></textarea>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" id="resetSourceBtn">Reset to Original</button>
+      <button class="btn" id="downloadSourceBtn">⬇️ Download HTML</button>
+      <button class="btn btn-primary" id="applySourceBtn">Apply & Reload</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===== A+ GPT ENGINE =====
+// Wrapped in a single function so a boot error can NEVER prevent listeners from binding.
+(function() {
+  'use strict';
+
+  // ---------- IMMEDIATE: bind listeners before any storage access ----------
+  // We use event delegation on document for reliability — if child elements are missing,
+  // clicks still route to handlers and we log a clear error.
+
+  var LS_KEY = 'aplusgpt_storage';
+  var SELF_KEY = 'aplusgpt_source';
+
+  function $(id) { return document.getElementById(id); }
+  function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function(c) {
+      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+    });
+  }
+  function isMobile() { return window.innerWidth <= 768; }
+  function showError(msg) {
+    var b = $('errorBanner');
+    if (b) { b.textContent = '⚠️ ' + msg; b.classList.add('show'); }
+    console.error('[A+ GPT]', msg);
+  }
+
+  // ---------- Storage: 100% safe, never crashes ----------
+  var storage = {
+    data: null,
+    mode: 'unknown',
+    _load: function() {
+      try {
+        var raw = localStorage.getItem(LS_KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            this.data = parsed;
+            this.mode = 'localStorage';
+            return;
+          }
+        }
+      } catch(e) {
+        // Corrupt data — remove it and continue
+        try { localStorage.removeItem(LS_KEY); } catch(e2) {}
+      }
+      // Try test write
+      try {
+        localStorage.setItem('__aplus_test__', '1');
+        localStorage.removeItem('__aplus_test__');
+        this.data = this._fresh();
+        this.mode = 'localStorage';
+        this._save();
+      } catch(e) {
+        this.data = this._fresh();
+        this.mode = 'memory';
+      }
+    },
+    _fresh: function() {
+      return {
+        version: 1, createdAt: Date.now(),
+        memory: { facts: [], learned: [], preferences: {} },
+        chats: [], currentId: '',
+        settings: {
+          endpoint: 'https://api.openai.com/v1/chat/completions',
+          apiKey: '', model: 'gpt-4o-mini',
+          corsProxy: 'https://api.allorigins.win/raw?url='
+        },
+        stats: {}
+      };
+    },
+    _save: function() {
+      if (this.mode === 'localStorage') {
+        try { localStorage.setItem(LS_KEY, JSON.stringify(this.data)); } catch(e) {}
+      }
+    },
+    get: function(k) { if (!this.data) this._load(); return this.data[k]; },
+    set: function(k, v) { if (!this.data) this._load(); this.data[k] = v; this._save(); return v; },
+    bumpStat: function(s, b) {
+      if (!this.data) this._load();
+      if (!this.data.stats) this.data.stats = {};
+      this.data.stats[s] = (this.data.stats[s] || 0) + (b === undefined 
