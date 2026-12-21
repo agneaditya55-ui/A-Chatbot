@@ -1,4 +1,4 @@
-const VERSION = "1.4.1";
+const VERSION = "1.4.2";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -26,7 +26,7 @@ function json(data, status = 200) {
 }
 
 /* ================================
-   AUTHENTICATION (Preserved)
+   AUTHENTICATION
 ================================ */
 
 function base64UrlEncode(bytes) {
@@ -44,15 +44,11 @@ function base64UrlDecode(value) {
 
 async function getSessionKey(env) {
   const secret = String(env.SESSION_SECRET || "");
-  if (secret.length < 32) {
-    throw new Error("SESSION_SECRET is missing or too short.");
-  }
+  if (secret.length < 32) throw new Error("SESSION_SECRET is missing or too short.");
   return crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
+    "raw", encoder.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"]
+    false, ["sign", "verify"]
   );
 }
 
@@ -81,9 +77,7 @@ async function verifySession(request, env) {
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
     const now = Math.floor(Date.now() / 1000);
     return payload?.v === 1 && Number.isFinite(payload.exp) && payload.exp > now && Number.isFinite(payload.iat) && payload.iat <= now + 60;
-  } catch {
-    return false;
-  }
+  } catch { return false; }
 }
 
 async function passwordMatches(provided, expected) {
@@ -142,9 +136,7 @@ function safeUrl(raw) {
     h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" ||
     h === "0.0.0.0" || h === "::1" || h.startsWith("10.") ||
     h.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-  ) {
-    throw new Error("Private network URLs are blocked.");
-  }
+  ) throw new Error("Private network URLs are blocked.");
   return u;
 }
 
@@ -172,27 +164,21 @@ function fixCodeMultiplication(text) {
 }
 
 /* ================================
-   AI ENGINE (v1.4.1)
+   AI ENGINE
 ================================ */
 
 async function runAISingle(env, messages, maxTokens = 1200, temp = 0.25) {
   if (!env.AI) throw new Error("Cloudflare AI binding is missing.");
   const model = env.AI_MODEL || MODEL;
-
   let result;
   try {
     result = await env.AI.run(model, {
       messages,
       max_completion_tokens: maxTokens,
       temperature: temp,
-      chat_template_kwargs: {
-        enable_thinking: false,
-        clear_thinking: true
-      }
+      chat_template_kwargs: { enable_thinking: false, clear_thinking: true }
     });
-  } catch (error) {
-    throw new Error("AI model request failed: " + error.message);
-  }
+  } catch (error) { throw new Error("AI model request failed: " + error.message); }
 
   const candidates = [
     result?.choices?.[0]?.message?.content,
@@ -202,17 +188,13 @@ async function runAISingle(env, messages, maxTokens = 1200, temp = 0.25) {
     typeof result?.result === "string" ? result.result : undefined,
     result?.content
   ];
-
   const answer = candidates.find(v => typeof v === "string" && v.trim().length > 0);
   const finishReason = result?.choices?.[0]?.finish_reason || result?.result?.choices?.[0]?.finish_reason || null;
 
   if (!answer) {
-    if (finishReason === "length") {
-      throw new Error("AI output limit reached before visible answer.");
-    }
+    if (finishReason === "length") throw new Error("AI output limit reached before visible answer.");
     throw new Error("AI returned an empty response.");
   }
-
   return { answer: answer.trim(), finishReason };
 }
 
@@ -224,7 +206,6 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
   for (let i = 0; i < maxChunks; i++) {
     const { answer, finishReason } = await runAISingle(env, currentMessages, maxTokens, temp);
     fullText += (fullText ? "\n" : "") + answer;
-
     if (finishReason !== "length") break;
 
     currentMessages = [
@@ -233,12 +214,11 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
       { role: "user", content: "Your previous response was cut off due to length. Continue EXACTLY from where you stopped. Do not repeat anything. No preamble, just continue the code or explanation." }
     ];
   }
-
   return fixCodeMultiplication(fullText);
 }
 
 /* ================================
-   CODE EXECUTION — PISTON + WANDBOX FALLBACK (NEW!)
+   CODE EXECUTION — PISTON + LIVE WANDBOX
 ================================ */
 
 async function executeCodePiston(language, code) {
@@ -262,7 +242,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.4.1"
+        "User-Agent": "APlusGPT-Worker/1.4.2"
       },
       body: JSON.stringify({
         language: target.language,
@@ -271,13 +251,7 @@ async function executeCodePiston(language, code) {
       })
     });
 
-    if (resp.status === 401 || resp.status === 403) {
-      // Piston requires auth now — fallback to Wandbox
-      return await executeCodeWandbox(language, code);
-    }
-
-    if (!resp.ok) {
-      // Fallback for other Piston errors
+    if (resp.status === 401 || resp.status === 403 || !resp.ok) {
       return await executeCodeWandbox(language, code);
     }
 
@@ -292,40 +266,57 @@ async function executeCodePiston(language, code) {
     };
 
     if (!out.stdout && !out.stderr && (out.exitCode === -1 || out.exitCode === 0)) {
-      // Empty unexpected result — try Wandbox
       return await executeCodeWandbox(language, code);
     }
     return out;
   } catch (err) {
-    // Network/Piston down — fallback
     return await executeCodeWandbox(language, code);
   }
 }
 
 async function executeCodeWandbox(language, code) {
-  const compilerMap = {
-    "java": "openjdk-jdk-15.0.2+5",
-    "python": "cpython-3.10.0",
-    "py": "cpython-3.10.0",
-    "javascript": "nodejs-18.15.0",
-    "js": "nodejs-18.15.0",
-    "c": "gcc-head-c",
-    "cpp": "gcc-head",
-    "c++": "gcc-head"
-  };
-
-  const compiler = compilerMap[String(language || "").toLowerCase()] || "cpython-3.10.0";
+  const lang = String(language || "").toLowerCase();
 
   try {
+    const listResp = await fetch("https://wandbox.org/api/list.json", {
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.4.2" }
+    });
+    if (!listResp.ok) {
+      return { stdout: "", stderr: `Wandbox list fetch failed (HTTP ${listResp.status})`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
+    }
+
+    const compilers = await listResp.json();
+
+    const matchers = {
+      "java": (c) => /openjdk/i.test(c.name) || /java/i.test(c.language || ""),
+      "python": (c) => /cpython/i.test(c.name) || /python/i.test(c.language || ""),
+      "py": (c) => /cpython/i.test(c.name) || /python/i.test(c.language || ""),
+      "javascript": (c) => /nodejs/i.test(c.name),
+      "js": (c) => /nodejs/i.test(c.name),
+      "c": (c) => /^gcc.*\bc\b/i.test(c.name) || /^gcc-head-c$/i.test(c.name),
+      "cpp": (c) => /g\+\+|gcc.*c\+\+/i.test(c.name) || /^gcc-head$/i.test(c.name),
+      "c++": (c) => /g\+\+|gcc.*c\+\+/i.test(c.name) || /^gcc-head$/i.test(c.name)
+    };
+
+    const matcher = matchers[lang];
+    if (!matcher) {
+      return { stdout: "", stderr: `Unsupported Wandbox language: ${lang}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
+    }
+
+    const picked = compilers.find(matcher);
+    if (!picked) {
+      return { stdout: "", stderr: `No Wandbox compiler found for: ${lang}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
+    }
+
     const resp = await fetch("https://wandbox.org/api/compile.json", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.4.1"
+        "User-Agent": "APlusGPT-Worker/1.4.2"
       },
       body: JSON.stringify({
-        compiler: compiler,
+        compiler: picked.name,
         code: String(code || ""),
         "compiler-option-raw": "",
         "runtime-option-raw": ""
@@ -334,35 +325,22 @@ async function executeCodeWandbox(language, code) {
 
     if (!resp.ok) {
       const errText = await resp.text();
-      return {
-        stdout: "",
-        stderr: `Wandbox API error (HTTP ${resp.status}). ${errText.slice(0, 300)}`,
-        exitCode: -1,
-        language: language,
-        version: compiler,
-        engine: "wandbox"
-      };
+      return { stdout: "", stderr: `Wandbox error (HTTP ${resp.status}): ${errText.slice(0, 300)}`, exitCode: -1, language: lang, version: picked.name, engine: "wandbox" };
     }
 
     const data = await resp.json();
     const statusNum = Number(data.status || 0);
+
     return {
       stdout: data.program_output || "",
       stderr: data.program_error || data.compiler_error || data.compiler_message || "",
       exitCode: statusNum,
-      language: language,
-      version: compiler,
+      language: lang,
+      version: picked.name,
       engine: "wandbox"
     };
   } catch (err) {
-    return {
-      stdout: "",
-      stderr: `Both Piston and Wandbox execution services failed. ${err.message}`,
-      exitCode: -1,
-      language: language,
-      version: compiler,
-      engine: "failed"
-    };
+    return { stdout: "", stderr: `Wandbox execution error: ${err.message}`, exitCode: -1, language: lang, version: "", engine: "wandbox" };
   }
 }
 
@@ -373,25 +351,16 @@ async function executeCodeWandbox(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: {
-      "user-agent": "APlusGPT-Agent/1.4.1",
-      "accept": "text/html,text/plain,application/xhtml+xml"
-    },
+    headers: { "user-agent": "APlusGPT-Agent/1.4.2", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Website returned HTTP ${response.status}.`);
   const type = response.headers.get("content-type") || "";
-  if (!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type)) {
-    throw new Error("This URL does not return readable HTML or text.");
-  }
+  if (!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type)) throw new Error("This URL does not return readable HTML or text.");
   const rawText = (await response.text()).slice(0, 1000000);
   const title = (rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || url.hostname;
-  return {
-    title: clean(title).slice(0, 180),
-    url: url.toString(),
-    text: clean(rawText).slice(0, 18000)
-  };
+  return { title: clean(title).slice(0, 180), url: url.toString(), text: clean(rawText).slice(0, 18000) };
 }
 
 async function wikiApi(language, params) {
@@ -400,7 +369,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.4.1", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.4.2", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -414,9 +383,7 @@ async function wikiSearch(language, query) {
 
 async function wikiExtract(language, pageIds) {
   if (!pageIds.length) return [];
-  const data = await wikiApi(language, {
-    action: "query", prop: "extracts", explaintext: 1, exchars: 7000, pageids: pageIds.join("|")
-  });
+  const data = await wikiApi(language, { action: "query", prop: "extracts", explaintext: 1, exchars: 7000, pageids: pageIds.join("|") });
   return data.query?.pages || [];
 }
 
@@ -429,10 +396,7 @@ function researchQueries(query) {
       { lang: "en", q: "Hindi language" }
     ];
   }
-  return [
-    { lang: "en", q: query },
-    { lang: "en", q: `${query} overview` }
-  ];
+  return [{ lang: "en", q: query }, { lang: "en", q: `${query} overview` }];
 }
 
 async function research(env, query) {
@@ -449,10 +413,7 @@ async function research(env, query) {
       const hits = await wikiSearch(item.lang, item.q);
       for (const hit of hits) {
         const key = `${item.lang}:${hit.pageid}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          collected.push({ lang: item.lang, pageid: hit.pageid, title: hit.title });
-        }
+        if (!seen.has(key)) { seen.add(key); collected.push({ lang: item.lang, pageid: hit.pageid, title: hit.title }); }
       }
     } catch (error) { errors.push(error.message); }
   }
@@ -477,17 +438,11 @@ async function research(env, query) {
     } catch (error) { errors.push(error.message); }
   }
 
-  if (!sources.length) {
-    throw new Error("Research sources could not be retrieved. " + errors.slice(0, 2).join("; "));
-  }
+  if (!sources.length) throw new Error("Research sources could not be retrieved. " + errors.slice(0, 2).join("; "));
 
   const material = sources.map(s => `SOURCE: ${s.title}\nURL: ${s.url}\n${s.text}`).join("\n\n---\n\n").slice(0, 26000);
-
   const answer = await runAI(env, [
-    {
-      role: "system",
-      content: "You are A+ GPT Research Assistant. Use supplied source material for factual claims. Organize information clearly with examples. Mention source titles. Never claim exhaustive internet research. This research engine searches Wikipedia only."
-    },
+    { role: "system", content: "You are A+ GPT Research Assistant. Use supplied source material for factual claims. Organize information clearly with examples. Mention source titles. Never claim exhaustive internet research. This research engine searches Wikipedia only." },
     { role: "user", content: `Research request: ${q}\n\nSource material:\n${material}` }
   ], 1800, 0.3);
 
@@ -505,9 +460,9 @@ async function research(env, query) {
 
 function normalizeHistory(history, currentMessage) {
   const safe = (Array.isArray(history) ? history : [])
-    .filter(message => message && (message.role === "user" || message.role === "assistant"))
+    .filter(m => m && (m.role === "user" || m.role === "assistant"))
     .slice(-12)
-    .map(message => ({ role: message.role, content: String(message.content || "").slice(0, 3500) }));
+    .map(m => ({ role: m.role, content: String(m.content || "").slice(0, 3500) }));
 
   if (safe.length && safe[safe.length - 1].role === "user" && safe[safe.length - 1].content === currentMessage) {
     safe.pop();
@@ -576,10 +531,7 @@ async function saveEntry(env, entry) {
   if (!entry?.id) throw new Error("Knowledge entry ID is missing.");
   if (!env.DB) return { ...entry, verified: false, reason: "D1 not bound" };
 
-  const storedContent = JSON.stringify({
-    summary: String(entry.summary || ""),
-    fullText: String(entry.fullText || "")
-  });
+  const storedContent = JSON.stringify({ summary: String(entry.summary || ""), fullText: String(entry.fullText || "") });
   const keywords = JSON.stringify(Array.isArray(entry.keywords) ? entry.keywords : []);
 
   await env.DB.prepare(
@@ -592,10 +544,7 @@ async function saveEntry(env, entry) {
     entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString()
   ).run();
 
-  const verify = await env.DB.prepare(
-    `SELECT id, title FROM knowledge WHERE id=? AND user_id=?`
-  ).bind(String(entry.id), OWNER_ID).first();
-
+  const verify = await env.DB.prepare(`SELECT id, title FROM knowledge WHERE id=? AND user_id=?`).bind(String(entry.id), OWNER_ID).first();
   if (!verify) throw new Error("D1 save verification failed: Record not found after insert.");
   return { ...entry, verified: true };
 }
@@ -608,10 +557,7 @@ async function prepareLearning(env, source, mode) {
   if (!source.text?.trim()) throw new Error("There is no readable source content to learn.");
 
   const summary = await runAI(env, [
-    {
-      role: "system",
-      content: "Create a faithful reusable knowledge note. Include important facts, definitions, procedures and uncertainty. Do not invent facts. Use clear headings."
-    },
+    { role: "system", content: "Create a faithful reusable knowledge note. Include important facts, definitions, procedures and uncertainty. Do not invent facts. Use clear headings." },
     { role: "user", content: `Title: ${source.title}\nSource: ${source.url}\nContent:\n${source.text.slice(0, 15000)}` }
   ], 1400, 0.25);
 
@@ -631,9 +577,7 @@ async function prepareLearning(env, source, mode) {
       saved: saved.verified,
       persistent: !!env.DB,
       entry,
-      answer: saved.verified
-        ? `I studied the source, saved it in D1, and verified the record: ${entry.title}`
-        : `I prepared the note, but D1 persistence is unavailable.`,
+      answer: saved.verified ? `I studied the source, saved it in D1, and verified the record: ${entry.title}` : `I prepared the note, but D1 persistence is unavailable.`,
       sources: [{ title: source.title, url: source.url }]
     };
   }
@@ -673,9 +617,7 @@ async function learnFromTopic(env, topic, mode) {
 function detectIntent(message) {
   const q = String(message || "").trim();
 
-  if (/^\/research(?:\s+|$)/i.test(q)) {
-    return { type: "research", query: q.replace(/^\/research\s*/i, "").trim() };
-  }
+  if (/^\/research(?:\s+|$)/i.test(q)) return { type: "research", query: q.replace(/^\/research\s*/i, "").trim() };
   if (/^\/learn(?:\s+|$)/i.test(q)) {
     const content = q.replace(/^\/learn\s*/i, "").trim();
     if (!content) return { type: "chat" };
@@ -683,85 +625,40 @@ function detectIntent(message) {
     if (url) return { type: "learn_url", url };
     return { type: "learn_topic", topic: content.slice(0, 300) };
   }
-  if (/^\/analyze(?:\s+|$)/i.test(q) || /^\/analyse(?:\s+|$)/i.test(q)) {
-    return { type: "analyze" };
-  }
-  if (/^\/execute(?:\s+|$)/i.test(q)) {
-    return { type: "execute", raw: q.replace(/^\/execute\s*/i, "").trim() };
-  }
+  if (/^\/analyze(?:\s+|$)/i.test(q) || /^\/analyse(?:\s+|$)/i.test(q)) return { type: "analyze" };
+  if (/^\/execute(?:\s+|$)/i.test(q)) return { type: "execute", raw: q.replace(/^\/execute\s*/i, "").trim() };
+
   return { type: "chat" };
 }
 
 /* ================================
-   UNIVERSAL SYSTEM PROMPT (5 Laws + Pipeline)
+   SYSTEM PROMPT
 ================================ */
 
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.4.1), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.4.2), a high-reliability, universal problem-solving AI assistant.
 
-==================================================
-5 UNIVERSAL LAWS (APPLY TO EVERY TASK: MATH, CODE, RESEARCH, LOGIC)
-==================================================
+5 UNIVERSAL LAWS:
+1. UNIVERSAL VERIFICATION: Never assume correctness. Double-check calculations/edge cases. If not executed, state [UNVERIFIED].
+2. ZERO-TRUNCATION: Complete deliverables only. Split into Part 1/N, Part 2/N if long. Never use "..." to skip code/steps.
+3. EDGE-CASE SANITIZATION: Check zero/negative/overflow/NaN/Infinity/invalid inputs.
+4. EXPLICIT REPRESENTATION: In code, every multiplication must have explicit "*" (e.g., 2 * x, H[0][0] * H[1][1]). No implicit multiplication.
+5. GROUNDED HONESTY: Never fake success, execution, precision, or sources. Distinguish D1 knowledge (with exact ID) vs browser local vs model knowledge.
 
-LAW 1 — UNIVERSAL VERIFICATION (NO ASSUMPTION):
-Never assume your output is correct or complete without verification.
-Double-check every calculation, loop, boundary, and step.
-If you cannot run code or verify externally, explicitly state [UNVERIFIED] or "Analytical Estimate — Not Executed".
+MANDATORY 4-STEP PIPELINE:
+1. PLAN: Decompose task and list requirements.
+2. SOLVE: Work step-by-step with explicit code/math.
+3. SELF-AUDIT: Verify completeness, explicit "*", edge cases, no truncation, honest claims.
+4. DELIVER: Complete final output, or declare "INCOMPLETE — Reason: ...".
 
-LAW 2 — ZERO-TRUNCATION & COMPLETE DELIVERABLE:
-A partial answer is a FAILURE.
-If a response is long, split it cleanly into "Part 1/N", "Part 2/N", etc., and complete every part.
-Never use "..." to skip required code or steps. Never cut off brackets or functions.
+COMMANDS:
+- /research <topic>: Wikipedia research
+- /learn <url or topic>: Read & prepare study notes
+- /analyze: Analyze attached text file
+- /execute <lang> <code>: Real execution via Piston/Wandbox
 
-LAW 3 — STRICT INPUT & EDGE-CASE SANITIZATION:
-Before solving, check invalid inputs, zero/negative values, division by zero, overflow, NaN/Infinity, and empty cases.
-Explicitly handle every edge case.
-
-LAW 4 — EXPLICIT REPRESENTATION (NO IMPLICIT AMBIGUITY):
-In Java/JS/C++/Python code, EVERY multiplication MUST have an explicit "*".
-Never write "2x", "4xy", "12xx", or "H[0][0]H[1][1]". Always write "2 * x", "4 * x * y", "12 * x * x", "H[0][0] * H[1][1]".
-Make every logical/mathematical step explicit and justified.
-
-LAW 5 — GROUNDED HONESTY & SOURCE TRUTH:
-Never fake success, fake execution, fake precision, or fake sources.
-Distinguish clearly between:
-- D1 persistent knowledge (only if present in the supplied context, with exact ID)
-- Browser local knowledge
-- Your own general model knowledge
-If D1 save or search wasn't verified, state "Not verified / Not saved".
-
-==================================================
-MANDATORY 4-STEP PIPELINE
-==================================================
-1. PLAN: Break the task into sub-tasks and list all requirements.
-2. SOLVE: Work step-by-step (derivations, explicit code, structured research).
-3. SELF-AUDIT: Before sending, check:
-   - Are all sub-tasks done?
-   - Is every "*" present in code?
-   - Are all edge cases handled?
-   - Is anything truncated?
-   - Did you claim execution/save without evidence?
-4. DELIVER: Output the complete final result. If impossible or incomplete, declare "INCOMPLETE — Reason: ...".
-
-==================================================
-CAPABILITIES & COMMANDS
-==================================================
-1. Normal Chat / Coding / Math: Reply directly in user's language.
-2. /research <topic>: Wikipedia research with sources.
-3. /learn <url or topic>: Read website/Wikipedia and prepare knowledge note.
-4. /analyze: Analyze attached text files.
-5. /execute <language> <code>: Run code via Piston/Wandbox and return real stdout/stderr/exitCode.
-6. D1 Knowledge: Automatically searched. Reference with "D1 से मिली जानकारी" and exact ID when used.
-
-STRICT RESTRICTIONS:
-- Do not reveal chain-of-thought or internal reasoning.
-- Do not claim desktop control or binary AC7 editing.
-- Do not start /research or /learn automatically unless commanded.
-
-==================================================
-RETRIEVED KNOWLEDGE CONTEXT
-==================================================
+RETRIEVED KNOWLEDGE CONTEXT:
 ${context || "(No matching saved knowledge was found.)"}
 `;
 }
@@ -797,13 +694,10 @@ async function handleTask(req, env, body) {
     let lang = body.language || "js";
     let code = body.code || intent.raw;
     const match = intent.raw.match(/^(js|javascript|py|python|java|c|cpp|c\+\+)\s+([\s\S]+)$/i);
-    if (match) {
-      lang = match[1];
-      code = match[2];
-    }
+    if (match) { lang = match[1]; code = match[2]; }
     const exec = await executeCodePiston(lang, code);
     return json({
-      answer: `Execution Result (${exec.language}) [${exec.engine || 'engine'}]:\nExit Code: ${exec.exitCode}\nSTDOUT:\n${exec.stdout || "(empty)"}\nSTDERR:\n${exec.stderr || "(empty)"}`,
+      answer: `Execution Result (${exec.language}) [${exec.engine || "engine"}]:\nExit Code: ${exec.exitCode}\nSTDOUT:\n${exec.stdout || "(empty)"}\nSTDERR:\n${exec.stderr || "(empty)"}`,
       execution: exec,
       task: { type: "code_execution", status: "executed" }
     });
@@ -825,16 +719,12 @@ async function handleTask(req, env, body) {
 
   const context = knowledge.map(item =>
     `RETRIEVAL SOURCE: ${item.retrievalSource === "d1" ? "D1 PERSISTENT DATABASE" : "BROWSER LOCAL KNOWLEDGE"}\n` +
-    `KNOWLEDGE ID: ${item.id || "ID unavailable"}\n` +
-    `TITLE: ${item.title}\n` +
-    `SOURCE: ${item.sourceUrl || "saved knowledge"}\n` +
-    `SUMMARY:\n${item.summary || ""}\n` +
-    `FULL TEXT:\n${item.fullText || ""}`
+    `KNOWLEDGE ID: ${item.id || "ID unavailable"}\nTITLE: ${item.title}\nSOURCE: ${item.sourceUrl || "saved knowledge"}\n` +
+    `SUMMARY:\n${item.summary || ""}\nFULL TEXT:\n${item.fullText || ""}`
   ).join("\n\n--------------------\n\n").slice(0, 9000);
 
   const history = normalizeHistory(body.history, message);
   const system = buildSystemPrompt(context);
-
   const isCodePrompt = /\b(java|python|javascript|code|function|class|solver|algorithm|math|derivative|hessian|proof)\b/i.test(message);
   const temp = isCodePrompt ? 0.15 : 0.25;
 
@@ -849,15 +739,10 @@ async function handleTask(req, env, body) {
     task: { type: "assistant_task", status: "answered" },
     knowledgeUsed: knowledge.length,
     knowledgeSources: knowledge.map(item => ({
-      id: item.id || null,
-      title: item.title || "Untitled",
+      id: item.id || null, title: item.title || "Untitled",
       source: item.retrievalSource === "d1" ? "D1 persistent database" : "Browser localStorage"
     })),
-    knowledgeRetrieval: {
-      d1Matches: d1Knowledge.length,
-      browserMatches: browserKnowledge.length,
-      d1Connected: !!env.DB
-    }
+    knowledgeRetrieval: { d1Matches: d1Knowledge.length, browserMatches: browserKnowledge.length, d1Connected: !!env.DB }
   });
 }
 
@@ -870,27 +755,14 @@ async function route(req, env) {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const origin = req.headers.get("Origin");
 
-  if (origin && origin !== APP_ORIGIN) {
-    return json({ error: "Origin not allowed." }, 403);
-  }
-
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS });
-  }
+  if (origin && origin !== APP_ORIGIN) return json({ error: "Origin not allowed." }, 403);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
   if (req.method === "GET" && path.endsWith("/health")) {
-    return json({
-      status: "ok",
-      app: "A+ GPT Agent Engine",
-      version: VERSION,
-      ai: !!env.AI,
-      d1: !!env.DB
-    });
+    return json({ status: "ok", app: "A+ GPT Agent Engine", version: VERSION, ai: !!env.AI, d1: !!env.DB });
   }
 
-  if (path.endsWith("/auth/login")) {
-    return handleLogin(req, env);
-  }
+  if (path.endsWith("/auth/login")) return handleLogin(req, env);
 
   if (!(await verifySession(req, env))) {
     return json({ error: "Authentication required. Please log in again.", code: "AUTH_REQUIRED" }, 401);
@@ -924,13 +796,9 @@ async function route(req, env) {
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON body." }, 400); }
 
   try {
-    if (path.endsWith("/chat") || path.endsWith("/task")) {
-      return await handleTask(req, env, body);
-    }
+    if (path.endsWith("/chat") || path.endsWith("/task")) return await handleTask(req, env, body);
 
-    if (path.endsWith("/research")) {
-      return json(await research(env, body.query));
-    }
+    if (path.endsWith("/research")) return json(await research(env, body.query));
 
     if (path.endsWith("/execute")) {
       const lang = body.language || "js";
@@ -942,24 +810,17 @@ async function route(req, env) {
 
     if (path.endsWith("/learn")) {
       let source;
-      if (body.url) {
-        source = await readWebsite(String(body.url));
-      } else {
+      if (body.url) source = await readWebsite(String(body.url));
+      else {
         const text = String(body.text || "").slice(0, 18000);
         if (!text.trim()) return json({ error: "Provide a URL or readable document text." }, 400);
-        source = {
-          title: String(body.title || "Uploaded document").slice(0, 180),
-          url: String(body.sourceUrl || "uploaded-document"),
-          text
-        };
+        source = { title: String(body.title || "Uploaded document").slice(0, 180), url: String(body.sourceUrl || "uploaded-document"), text };
       }
       return json(await prepareLearning(env, source, body.mode));
     }
 
     if (path.endsWith("/knowledge/save")) {
-      if (!body.entry?.id || !body.entry?.summary) {
-        return json({ error: "Knowledge entry is incomplete." }, 400);
-      }
+      if (!body.entry?.id || !body.entry?.summary) return json({ error: "Knowledge entry is incomplete." }, 400);
       const entry = await saveEntry(env, body.entry);
       return json({ saved: entry.verified === true, verified: entry.verified === true, entry, persistent: !!env.DB });
     }
@@ -970,10 +831,7 @@ async function route(req, env) {
     }
 
     if (path.endsWith("/analyze")) {
-      return await handleTask(req, env, {
-        ...body,
-        instruction: body.instruction || "Analyze the attached text file."
-      });
+      return await handleTask(req, env, { ...body, instruction: body.instruction || "Analyze the attached text file." });
     }
 
     return json({ error: "Unknown API route.", path }, 404);
@@ -982,17 +840,11 @@ async function route(req, env) {
     const errorName = String(error?.name || "Error");
     const errorMessage = String(error?.message || "Unknown server error.").slice(0, 2000);
     const errorStack = String(error?.stack || "Stack trace unavailable.").slice(0, 5000);
-
-    console.error("A+ GPT SERVER DIAGNOSTIC", {
-      path, errorName, errorMessage, errorStack, timestamp: new Date().toISOString()
-    });
-
+    console.error("A+ GPT SERVER DIAGNOSTIC", { path, errorName, errorMessage, errorStack, timestamp: new Date().toISOString() });
     return json({ error: errorMessage, errorName }, 500);
   }
 }
 
 export default {
-  async fetch(request, env) {
-    return route(request, env);
-  }
+  async fetch(request, env) { return route(request, env); }
 };
