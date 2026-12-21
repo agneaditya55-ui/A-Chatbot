@@ -1,4 +1,5 @@
-const VERSION = "1.3.3";
+
+const VERSION = "1.3.4";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -257,9 +258,8 @@ function safeUrl(raw) {
 }
 
 /* ================================
-   AI ENGINE
+   AI ENGINE - VERSION 1.3.4
 ================================ */
-
 
 async function runAI(env, messages, maxTokens = 1200) {
   if (!env.AI) {
@@ -273,8 +273,12 @@ async function runAI(env, messages, maxTokens = 1200) {
   try {
     result = await env.AI.run(model, {
       messages,
-      max_tokens: maxTokens,
-      temperature: 0.25
+      max_completion_tokens: maxTokens,
+      temperature: 0.25,
+      chat_template_kwargs: {
+        enable_thinking: false,
+        clear_thinking: true
+      }
     });
   } catch (error) {
     throw new Error("AI model request failed: " + error.message);
@@ -298,8 +302,9 @@ async function runAI(env, messages, maxTokens = 1200) {
   );
 
   if (!answer) {
-    // Safe diagnostic: response structure only.
-    // Never log prompts, passwords, tokens or generated text.
+    const choice = result?.choices?.[0];
+    const message = choice?.message;
+
     const describeValue = value => {
       if (value === null) return "null";
 
@@ -327,49 +332,38 @@ async function runAI(env, messages, maxTokens = 1200) {
       };
     };
 
-    
-const responseDiagnostic = {
-  model,
-  topLevel: describeValue(result),
-  resultField: describeValue(result?.result),
-  responseField: describeValue(result?.response),
-  contentField: describeValue(result?.content),
-  choicesField: describeValue(result?.choices),
-  firstChoice: describeValue(result?.choices?.[0]),
-  firstMessage: describeValue(result?.choices?.[0]?.message),
-  firstMessageContent: describeValue(
-    result?.choices?.[0]?.message?.content
-  ),
-  nestedChoices: describeValue(result?.result?.choices),
-  nestedFirstMessage: describeValue(
-    result?.result?.choices?.[0]?.message
-  ),
-  nestedMessageContent: describeValue(
-    result?.result?.choices?.[0]?.message?.content
-  ),
-
-  // Additional diagnostics
-  finishReason: result?.choices?.[0]?.finish_reason ?? null,
-  reasoningContent: describeValue(
-    result?.choices?.[0]?.message?.reasoning_content
-  ),
-  usage: result?.usage ?? null
-};
-
+    const responseDiagnostic = {
+      model,
+      topLevel: describeValue(result),
+      choicesField: describeValue(result?.choices),
+      firstChoice: describeValue(choice),
+      firstMessage: describeValue(message),
+      firstMessageContent: describeValue(message?.content),
+      finishReason: choice?.finish_reason ?? null,
+      reasoningContent: describeValue(
+        message?.reasoning_content
+      ),
+      usage: result?.usage ?? null
+    };
 
     console.error(
       "A+ GPT AI RESPONSE SHAPE",
       responseDiagnostic
     );
 
+    if (choice?.finish_reason === "length") {
+      throw new Error(
+        "AI output limit reached before a visible answer was generated."
+      );
+    }
+
     throw new Error(
-      "AI returned an empty response. Response structure diagnostic was logged."
+      "AI returned an empty response. Check response diagnostics."
     );
   }
 
   return answer.trim();
 }
-
 
 /* ================================
    WEBSITE READING
@@ -1118,7 +1112,7 @@ ${context || "(No matching saved knowledge was found.)"}
     { role: "system", content: system },
     ...history,
     { role: "user", content: message }
-  ], 1100);
+  ], 1800);
 
   return json({
     answer,
