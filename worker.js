@@ -1,6 +1,6 @@
 
 /**
- * A+ GPT AGENT ENGINE v1.3.0
+ * A+ GPT AGENT ENGINE v1.3.1
  * Cloudflare Workers AI + D1
  *
  * Required bindings:
@@ -12,7 +12,7 @@
  * SESSION_SECRET
  */
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -46,6 +46,7 @@ function json(data, status = 200) {
 function base64UrlEncode(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
+
   return btoa(binary)
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
@@ -54,8 +55,9 @@ function base64UrlEncode(bytes) {
 
 function base64UrlDecode(value) {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  const padded = base64 + "=".repeat((4 - value.length % 4) % 4);
   const binary = atob(padded);
+
   return Uint8Array.from(binary, c => c.charCodeAt(0));
 }
 
@@ -184,8 +186,10 @@ async function handleLogin(request, env) {
     }, 503);
   }
 
-  if (!env.SESSION_SECRET ||
-      String(env.SESSION_SECRET).length < 32) {
+  if (
+    !env.SESSION_SECRET ||
+    String(env.SESSION_SECRET).length < 32
+  ) {
     return json({
       error: "SESSION_SECRET is missing or too short."
     }, 503);
@@ -322,7 +326,7 @@ async function readWebsite(raw) {
 
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.3",
+      "user-agent": "APlusGPT-Agent/1.3.1",
       "accept": "text/html,text/plain,application/xhtml+xml"
     },
     redirect: "follow",
@@ -372,7 +376,7 @@ async function wikiApi(language, params) {
 
   const response = await fetch(url.toString(), {
     headers: {
-      "user-agent": "APlusGPT-Agent/1.3",
+      "user-agent": "APlusGPT-Agent/1.3.1",
       "accept": "application/json"
     },
     signal: AbortSignal.timeout(15000)
@@ -575,13 +579,7 @@ function normalizeHistory(history, currentMessage) {
 
 /* ================================
    D1 KNOWLEDGE STORAGE
-   Uses the user's existing schema:
-
-   knowledge:
-   id, user_id, title, content,
-   source_url, keywords, created_at
-
-   No table deletion or schema changes.
+   Existing schema preserved.
 ================================ */
 
 function decodeKnowledgeRow(row) {
@@ -813,81 +811,68 @@ async function learnFromTopic(env, topic, mode) {
 }
 
 /* ================================
-   INTENT DETECTION
+   INTENT DETECTION - FIXED
 ================================ */
+
+/*
+  IMPORTANT:
+  Natural language chat must NEVER be routed to research
+  just because it contains words like "research", "learn",
+  "study", "Hindi" or "JavaScript".
+
+  Only explicit slash commands trigger special routes.
+
+  /research topic
+  /learn topic
+  /learn https://example.com
+  /analyze
+*/
 
 function detectIntent(message) {
   const q = String(message || "").trim();
 
-  const url = q.match(/https?:\/\/[^\s]+/i)?.[0]
-    ?.replace(/[),.;]+$/, "");
-
-  if (
-    url &&
-    /(learn|study|read|website|site|seekh|sikh|padh|analyse|analyze)/i.test(q)
-  ) {
-    return { type: "learn_url", url };
-  }
-
-  if (/^\/research\s+/i.test(q)) {
+  if (/^\/research(?:\s+|$)/i.test(q)) {
     return {
       type: "research",
-      query: q.replace(/^\/research\s+/i, "")
+      query: q.replace(/^\/research\s*/i, "").trim()
     };
   }
 
-  if (
-    /(research|search the web|internet par research|web par research|dhundh kar batao|find out about)/i.test(q)
-  ) {
-    return {
-      type: "research",
-      query: q.replace(
-        /^(please\s+)?(research|search the web|internet par research|web par research)\s*/i,
-        ""
-      ).slice(0, 500) || q
-    };
-  }
+  if (/^\/learn(?:\s+|$)/i.test(q)) {
+    const content = q.replace(/^\/learn\s*/i, "").trim();
 
-  const isHindi = /(hindi|हिन्दी|हिंदी)/i.test(q);
+    if (!content) {
+      return {
+        type: "chat"
+      };
+    }
 
-  const learningVerb =
-    /(learn|study|seekh|sikh|sikho|padh|teach yourself|go and learn|jao)/i.test(q);
+    const url = content.match(/https?:\/\/[^\s]+/i)?.[0]
+      ?.replace(/[),.;]+$/, "");
 
-  if (learningVerb && isHindi) {
-    const detailed =
-      /(grammar|vyakaran|व्याकरण|vocabulary|shabd|शब्द|sentence|vakya|वाक्य|mistake|galti|गलती)/i.test(q);
+    if (url) {
+      return {
+        type: "learn_url",
+        url
+      };
+    }
 
     return {
       type: "learn_topic",
-      topic: detailed
-        ? "Hindi grammar, vocabulary, sentence formation and common mistakes"
-        : "Hindi language"
+      topic: content.slice(0, 300)
     };
   }
 
-  const topicMatch = q.match(
-    /\b(hindi|english|sanskrit|python|javascript|programming|mathematics|math|science|history|geography|music theory)\b/i
-  );
-
-  if (learningVerb && topicMatch) {
+  if (/^\/analyze(?:\s+|$)/i.test(q) ||
+      /^\/analyse(?:\s+|$)/i.test(q)) {
     return {
-      type: "learn_topic",
-      topic: topicMatch[0]
+      type: "analyze"
     };
   }
 
-  if (/^\/learn\s+/i.test(q)) {
-    return {
-      type: "learn_topic",
-      topic: q.replace(/^\/learn\s+/i, "").slice(0, 300)
-    };
-  }
-
-  if (/^\/analyze\s+/i.test(q) || /^\/analyse\s+/i.test(q)) {
-    return { type: "analyze" };
-  }
-
-  return { type: "chat" };
+  return {
+    type: "chat"
+  };
 }
 
 /* ================================
@@ -1024,8 +1009,12 @@ BEHAVIOR RULES:
 - Understand Hindi, Hinglish and English.
 - Reply in the user's language.
 - For greetings, respond naturally and briefly.
-- When the user gives a clear task, perform available steps immediately.
-- Do not ask "Should I start?" for ordinary tasks.
+- Treat ordinary messages, questions, lessons and coding exercises as normal chat.
+- Do not start research merely because the user mentions research, learning, studying, a language or a programming topic.
+- Research is started only when the user explicitly sends the /research command.
+- Website or topic learning is started only when the user explicitly sends the /learn command.
+- File analysis is started only when the user explicitly sends the /analyze command or attaches a supported file for analysis.
+- Do not create or save knowledge notes during normal chat.
 - Ask approval when saving is configured to require approval.
 - Never reveal chain-of-thought, private reasoning, hidden analysis, internal drafts or metadata.
 - Never reveal reasoning_content.
@@ -1113,19 +1102,19 @@ async function route(req, env) {
           id: "web-research",
           name: "Topic research",
           status: "available",
-          scope: "Hindi and English Wikipedia"
+          scope: "Hindi and English Wikipedia; explicit /research command only"
         },
         {
           id: "website-learning",
           name: "Website learning",
           status: "available",
-          scope: "Readable public HTML/text URLs"
+          scope: "Readable public HTML/text URLs; explicit /learn command"
         },
         {
           id: "topic-learning",
           name: "Topic study notes",
           status: "available",
-          scope: "Research and prepare knowledge notes"
+          scope: "Research and prepare notes; explicit /learn command"
         },
         {
           id: "text-file-analysis",
