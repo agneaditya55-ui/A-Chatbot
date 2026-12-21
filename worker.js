@@ -4,29 +4,19 @@
  *
  * Required binding: AI
  * Optional binding: DB (D1)
- *
- * GET:
- * /health
- * /skills
- * /knowledge
- *
- * POST:
- * /chat
- * /task
- * /research
- * /learn
- * /knowledge/save
- * /knowledge/search
- * /analyze
  */
 
 const VERSION = "1.2.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 
+const APP_ORIGIN = "https://agneaditya55-ui.github.io";
+
 const CORS = {
-  "access-control-allow-origin": "*",
+  "access-control-allow-origin": APP_ORIGIN,
   "access-control-allow-methods": "GET,POST,OPTIONS",
-  "access-control-allow-headers": "content-type,authorization"
+  "access-control-allow-headers": "content-type,authorization",
+  "access-control-max-age": "86400",
+  "vary": "Origin"
 };
 
 function json(data, status = 200) {
@@ -38,6 +28,141 @@ function json(data, status = 200) {
     }
   });
 }
+
+/* ------------------------------
+   OWNER LOGIN / SESSION SECURITY
+-------------------------------- */
+
+const SESSION_LIFETIME_SECONDS = 12 * 60 * 60;
+const encoder = new TextEncoder();
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function base64UrlDecode(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
+async function getSessionKey(env) {
+  const secret = String(env.SESSION_SECRET || "");
+
+  if (secret.length < 32) {
+    throw new Error(
+      "SESSION_SECRET is missing or too short. Set a random secret of at least 32 characters."
+    );
+  }
+
+  return crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+async function createSession(env) {
+  const now = Math.floor(Date.now() / 1000);
+
+  const payload = {
+    sub: "owner",
+    iat: now,
+    exp: now + SESSION_LIFETIME_SECONDS
+  };
+
+  const encodedPayload = base64UrlEncode(
+    encoder.encode(JSON.stringify(payload))
+  );
+
+  const key = await getSessionKey(env);
+
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode(encodedPayload)
+  );
+
+  return encodedPayload + "." + base64UrlEncode(
+    new Uint8Array(signature)
+  );
+}
+
+async function verifySession(env, token) {
+  try {
+    if (!token || typeof token !== "string") return false;
+
+    const parts = token.split(".");
+    if (parts.length !== 2) return false;
+
+    const [payloadPart, signaturePart] = parts;
+
+    const key = await getSessionKey(env);
+
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      base64UrlDecode(signaturePart),
+      encoder.encode(payloadPart)
+    );
+
+    if (!valid) return false;
+
+    const payload = JSON.parse(
+      new TextDecoder().decode(base64UrlDecode(payloadPart))
+    );
+
+    const now = Math.floor(Date.now() / 1000);
+
+    return (
+      payload.sub === "owner" &&
+      Number.isFinite(payload.exp) &&
+      payload.exp > now &&
+      Number.isFinite(payload.iat) &&
+      payload.iat <= now + 60
+    );
+
+  } catch {
+    return false;
+  }
+}
+
+function getBearerToken(request) {
+  const header = request.headers.get("authorization") || "";
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
+}
+
+async function requireOwner(request, env) {
+  const token = getBearerToken(request);
+
+  if (!token) {
+    return json({ error: "Login required.", code: "AUTH_REQUIRED" }, 401);
+  }
+
+  const valid = await verifySession(env, token);
+
+  if (!valid) {
+    return json({
+      error: "Session expired or invalid. Please login again.",
+      code: "SESSION_INVALID"
+    }, 401);
+  }
+
+  return null;
+}
+
+/* ------------------------------
+   AI ENGINE
+-------------------------------- */
 
 function clean(value) {
   return String(value || "")
@@ -51,10 +176,6 @@ function clean(value) {
     .replace(/\s+/g, " ")
     .trim();
 }
-
-/* ------------------------------
-   AI ENGINE
--------------------------------- */
 
 async function runAI(env, messages, maxTokens = 1200) {
   if (!env.AI) {
@@ -74,9 +195,6 @@ async function runAI(env, messages, maxTokens = 1200) {
   } catch (error) {
     throw new Error("AI model request failed: " + error.message);
   }
-
-  // Extract only user-facing assistant content.
-  // Never expose reasoning_content or internal metadata.
 
   const candidates = [
     result?.choices?.[0]?.message?.content,
@@ -838,17 +956,22 @@ ${context || "(No matching saved knowledge was found.)"}
 
 async function route(req, env) {
   const url = new URL(req.url);
-
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
   if (req.method === "OPTIONS") {
+    const origin = req.headers.get("origin");
+
+    if (origin && origin !== APP_ORIGIN) {
+      return new Response(null, { status: 403 });
+    }
+
     return new Response(null, {
       status: 204,
       headers: CORS
     });
   }
 
-  /* HEALTH */
+  /* PUBLIC HEALTH */
 
   if (req.method === "GET" && path.endsWith("/health")) {
     return json({
@@ -859,6 +982,50 @@ async function route(req, env) {
       d1: !!env.DB
     });
   }
+
+  /* PUBLIC LOGIN */
+
+  if (req.method === "POST" && path.endsWith("/auth/login")) {
+    let loginBody;
+
+    try {
+      loginBody = await req.json();
+    } catch {
+      return json({ error: "Invalid JSON body." }, 400);
+    }
+
+    const configuredPassword = String(env.APP_PASSWORD || "");
+    const suppliedPassword = String(loginBody.password || "");
+
+    if (!configuredPassword) {
+      return json({
+        error: "APP_PASSWORD secret is not configured."
+      }, 500);
+    }
+
+    if (!suppliedPassword || suppliedPassword !== configuredPassword) {
+      return json({ error: "Incorrect password." }, 401);
+    }
+
+    try {
+      const token = await createSession(env);
+
+      return json({
+        success: true,
+        token,
+        expiresIn: SESSION_LIFETIME_SECONDS
+      });
+
+    } catch (error) {
+      return json({ error: error.message }, 500);
+    }
+  }
+
+  /* AUTHENTICATE ALL OTHER ROUTES */
+
+  const authError = await requireOwner(req, env);
+
+  if (authError) return authError;
 
   /* SKILLS */
 
@@ -976,7 +1143,6 @@ async function route(req, env) {
 
     if (path.endsWith("/research")) {
       const result = await research(env, body.query);
-
       return json(result);
     }
 
