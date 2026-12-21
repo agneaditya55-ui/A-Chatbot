@@ -1,376 +1,565 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>A+ GPT Storage & Knowledge Engine</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10131b">
+<title>A+ GPT — Memory Storage</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: #171717; color: #ececec; padding: 16px; font-size: 14px; line-height: 1.5;
-  }
-  h1 { font-size: 20px; margin-bottom: 4px; color: #10a37f; }
-  .sub { color: #b4b4b4; font-size: 12px; margin-bottom: 16px; }
-  .section {
-    background: #212121; padding: 14px; border-radius: 10px;
-    margin-bottom: 12px; border: 1px solid #333;
-  }
-  .section h2 { font-size: 14px; font-weight: 600; margin-bottom: 10px; color: #fff; }
-  .stats { display: flex; gap: 8px; flex-wrap: wrap; }
-  .stat {
-    background: #2f2f2f; padding: 10px 14px; border-radius: 8px;
-    min-width: 95px; text-align: center;
-  }
-  .stat .value { font-size: 20px; font-weight: 700; color: #10a37f; }
-  .stat .label { font-size: 11px; color: #b4b4b4; margin-top: 2px; }
-  button {
-    background: #10a37f; color: white; border: none;
-    padding: 9px 14px; border-radius: 8px; cursor: pointer;
-    font-size: 13px; font-weight: 500; margin: 3px;
-  }
-  button:hover { background: #0d8c6d; }
-  button.danger { background: #ff6b6b; }
-  button.danger:hover { background: #e55a5a; }
-  pre {
-    background: #0d0d0d; padding: 10px; border-radius: 6px;
-    overflow: auto; max-height: 260px; font-size: 11px;
-    font-family: 'Monaco', 'Menlo', monospace; border: 1px solid #333;
-    white-space: pre-wrap; word-break: break-word;
-  }
-  .search-box {
-    width: 100%; padding: 10px; background: #2f2f2f;
-    border: 1px solid #3d3d3d; border-radius: 8px;
-    color: #ececec; font-size: 13px; margin-bottom: 10px; outline: none;
-  }
-  .kb-item {
-    background: #2f2f2f; padding: 10px 12px; border-radius: 8px;
-    margin-bottom: 8px; font-size: 12px; border-left: 3px solid #10a37f;
-  }
-  .kb-item .title { font-weight: 600; color: #10a37f; font-size: 13px; }
-  .kb-item .summary { color: #ddd; margin-top: 4px; }
-  .kb-item .meta { color: #888; font-size: 10px; margin-top: 4px; }
+:root{
+  --bg:#10131b;--panel:#171c27;--panel2:#202737;
+  --line:#2c3547;--txt:#edf2fb;--muted:#9aa8bc;
+  --accent:#7cddbd;--blue:#8bb8ff;--danger:#ff8d8d;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;padding:18px;background:var(--bg);color:var(--txt);
+  font:14px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+}
+header{
+  max-width:1100px;margin:0 auto 18px;
+  display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+}
+h1{font-size:23px;margin:0;color:var(--accent)}
+.sub{font-size:12px;color:var(--muted)}
+main{max-width:1100px;margin:auto}
+.section{
+  background:var(--panel);padding:15px;border-radius:13px;
+  margin-bottom:13px;border:1px solid var(--line);
+}
+.section h2{font-size:15px;margin:0 0 12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
+.stat{
+  background:var(--panel2);padding:13px;border-radius:10px;
+  border:1px solid var(--line);text-align:center;
+}
+.stat .value{font-size:23px;font-weight:800;color:var(--accent)}
+.stat .label{font-size:11px;color:var(--muted)}
+button{
+  background:var(--accent);color:#092018;border:0;border-radius:9px;
+  padding:10px 13px;font-size:13px;font-weight:700;cursor:pointer;margin:3px;
+}
+button.secondary{background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
+button.danger{background:#552b35;color:#ffdce0;border:1px solid #85404b}
+button:disabled{opacity:.5;cursor:not-allowed}
+input{
+  width:100%;padding:11px;background:#0e131d;color:var(--txt);
+  border:1px solid var(--line);border-radius:9px;outline:none;
+}
+.search-box{margin-bottom:12px}
+.kb-item,.chat-item,.fact-item{
+  background:var(--panel2);padding:12px;border-radius:10px;
+  margin-bottom:8px;border:1px solid var(--line);
+}
+.kb-item{border-left:3px solid var(--accent)}
+.item-title{font-weight:700;color:var(--accent);font-size:14px}
+.summary{margin-top:5px;overflow-wrap:anywhere}
+.meta{color:var(--muted);font-size:11px;margin-top:7px}
+pre{
+  background:#0a0d13;padding:12px;border-radius:9px;overflow:auto;
+  max-height:350px;font-size:11px;border:1px solid var(--line);
+  white-space:pre-wrap;word-break:break-word;
+}
+.status{
+  padding:12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--panel2);font-size:12px;color:var(--muted);
+}
+.status strong{color:var(--accent)}
+.good{color:var(--accent)!important}
+.bad{color:var(--danger)!important}
+.empty{font-size:12px;color:var(--muted);padding:10px}
+.actions{display:flex;flex-wrap:wrap;gap:5px}
+a{color:var(--blue)}
+footer{max-width:1100px;margin:20px auto;color:var(--muted);font-size:11px}
+@media(max-width:600px){
+ body{padding:12px}
+ header{align-items:flex-start}
+ h1{font-size:20px}
+ .section{padding:12px}
+}
 </style>
 </head>
 <body>
 
-<h1>🗄️ A+ GPT Storage & Knowledge Engine</h1>
-<p class="sub">Ye file A+ GPT ka pura data + learned knowledge rakhti hai. Jab bhi bot kuch naya seekhta hai, wo yahan save hota hai. Download button dabakar latest storage.html ko GitHub pe replace karo.</p>
+<header>
+  <div>
+    <h1>🧠 A+ GPT Memory Storage</h1>
+    <div class="sub">Shared memory • Learned knowledge • Chat history • Storage verification</div>
+  </div>
+  <div class="actions">
+    <button class="secondary" onclick="location.href='index.html'">← Back to A+ GPT</button>
+  </div>
+</header>
 
-<div class="section">
-  <h2>📊 Live Stats</h2>
+<main>
+
+<section class="section">
+  <h2>💾 Storage connection</h2>
+  <div class="status" id="connectionStatus">Checking shared storage...</div>
+  <p class="sub" style="margin-top:10px">
+    Storage key: <strong>aplusgpt_shared_memory_v1</strong>
+  </p>
+  <div class="actions">
+    <button onclick="AplusStorage.refresh()">↻ Refresh data</button>
+    <button class="secondary" onclick="AplusStorage.verify()">✓ Verify saved data</button>
+    <button class="secondary" onclick="AplusStorage.downloadJSON()">⇩ Download JSON backup</button>
+    <button class="secondary" onclick="document.getElementById('importInput').click()">⇧ Import JSON backup</button>
+    <input type="file" id="importInput" accept=".json,application/json" hidden>
+  </div>
+  <div id="verifyResult" class="sub" style="margin-top:10px"></div>
+</section>
+
+<section class="section">
+  <h2>📊 Live statistics</h2>
   <div class="stats" id="stats"></div>
-</div>
+</section>
 
-<div class="section">
-  <h2>💾 Data Sync Actions</h2>
-  <button onclick="AplusStorage.downloadHTML()">⬇️ Download Latest storage.html (Save Learned Data)</button>
-  <button onclick="AplusStorage.downloadJSON()">⬇️ Download JSON Backup</button>
-  <button onclick="document.getElementById('importInput').click()">⬆️ Import JSON</button>
-  <button class="danger" onclick="AplusStorage.reset()">🗑️ Reset All Data</button>
-  <input type="file" id="importInput" accept=".json" style="display:none">
-</div>
-
-<div class="section">
-  <h2>🧠 Learned Knowledge Base (<span id="kbCount">0</span> topics)</h2>
-  <input type="text" class="search-box" id="kbSearch" placeholder="Search learned knowledge...">
+<section class="section">
+  <h2>📚 Learned knowledge</h2>
+  <input class="search-box" id="kbSearch" placeholder="Search saved knowledge...">
   <div id="kbList"></div>
-</div>
+</section>
 
-<div class="section">
-  <h2>💬 Saved Chats</h2>
-  <pre id="chatsView">Loading...</pre>
-</div>
+<section class="section">
+  <h2>💬 Saved chat history</h2>
+  <input class="search-box" id="chatSearch" placeholder="Search chat titles and messages...">
+  <div id="chatsList"></div>
+</section>
 
-<div class="section">
-  <h2>👤 Memory (Facts)</h2>
-  <pre id="memoryView">Loading...</pre>
-</div>
+<section class="section">
+  <h2>👤 Personal memory / facts</h2>
+  <div id="memoryList"></div>
+</section>
 
-<script id="aplus-data" type="application/json">
-{
-  "version": 3,
-  "createdAt": 0,
-  "memory": {
-    "facts": [],
-    "preferences": {}
-  },
-  "knowledge": [],
-  "chats": [],
-  "currentId": "",
-  "settings": {
-    "endpoint": "https://api.openai.com/v1/chat/completions",
-    "apiKey": "",
-    "model": "gpt-4o-mini",
-    "corsProxy": "https://api.allorigins.win/raw?url="
-  },
-  "stats": {
-    "messagesTotal": 0,
-    "researchCount": 0,
-    "learnCount": 0,
-    "topicsLearned": 0
-  }
-}
-</script>
+<section class="section">
+  <h2>🔍 Raw storage inspector</h2>
+  <p class="sub">Yahan browser ke shared storage mein maujood actual data ka read-back snapshot dikhega.</p>
+  <pre id="rawData">Loading...</pre>
+</section>
+
+</main>
+
+<footer>
+  A+ GPT Memory Storage. Data browser ke local storage mein save hota hai.
+  Browser data clear karne, private browsing ya doosre device/browser ka use karne se data unavailable ho sakta hai.
+  Regular JSON backup rakhein.
+</footer>
 
 <script>
-(function() {
-  'use strict';
-  var LS_KEY = 'aplusgpt_storage_v3';
+(function(){
+'use strict';
 
-  var data = null;
-  var embedded = document.getElementById('aplus-data');
-  var embeddedData = null;
-  try { embeddedData = JSON.parse(embedded.textContent); } catch(e) {}
+const KEY='aplusgpt_shared_memory_v1';
+const OLD_APP_KEY='aplusgpt_upgrade_v1';
+const OLD_STORAGE_KEY='aplusgpt_storage_v3';
 
-  function load() {
-    try {
-      var raw = localStorage.getItem(LS_KEY);
-      if (raw) {
-        data = JSON.parse(raw);
-        if (embeddedData) {
-          for (var k in embeddedData) {
-            if (!(k in data)) data[k] = JSON.parse(JSON.stringify(embeddedData[k]));
-          }
-        }
-        if (!data.knowledge) data.knowledge = [];
-        if (!data.memory) data.memory = { facts: [], preferences: {} };
-        if (!data.memory.facts) data.memory.facts = [];
-        if (!data.stats) data.stats = {};
-        return;
-      }
-    } catch(e) { console.warn('load error', e); }
-    data = embeddedData ? JSON.parse(JSON.stringify(embeddedData)) : {};
-    if (!data.createdAt) data.createdAt = Date.now();
-    if (!data.knowledge) data.knowledge = [];
-    if (!data.memory) data.memory = { facts: [], preferences: {} };
-    if (!data.memory.facts) data.memory.facts = [];
-    if (!data.stats) data.stats = {};
-  }
+let data=null;
 
-  function save() {
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify(data));
-      if (embedded) embedded.textContent = JSON.stringify(data);
-    } catch(e) { console.warn('save error', e); }
-  }
+const $=id=>document.getElementById(id);
 
-  window.AplusStorage = {
-    init: function() { load(); save(); return this; },
-    get: function(k) { if (!data) load(); return data[k]; },
-    set: function(k, v) { if (!data) load(); data[k] = v; save(); return v; },
-    getData: function() { if (!data) load(); return data; },
-    save: function() { save(); },
-    bumpStat: function(stat, by) {
-      if (!data) load();
-      if (!data.stats) data.stats = {};
-      data.stats[stat] = (data.stats[stat] || 0) + (by === undefined ? 1 : by);
-      save();
-    },
-    rememberFact: function(key, value) {
-      if (!data) load();
-      if (!data.memory) data.memory = { facts: [], preferences: {} };
-      if (!data.memory.facts) data.memory.facts = [];
-      var kNorm = String(key || '').toLowerCase().trim();
-      var existing = data.memory.facts.find(function(f) { return f.key === kNorm; });
-      if (existing) { existing.value = value; existing.ts = Date.now(); }
-      else data.memory.facts.push({ key: kNorm, value: value, ts: Date.now() });
-      save();
-      return true;
-    },
-    recallFact: function(key) {
-      if (!data) load();
-      if (!data.memory || !data.memory.facts) return null;
-      var kNorm = String(key || '').toLowerCase().trim();
-      var f = data.memory.facts.find(function(f) { return f.key === kNorm; });
-      return f ? f.value : null;
-    },
-    forgetFact: function(key) {
-      if (!data) load();
-      if (!data.memory || !data.memory.facts) return false;
-      var kNorm = String(key || '').toLowerCase().trim();
-      var before = data.memory.facts.length;
-      data.memory.facts = data.memory.facts.filter(function(f) { return f.key !== kNorm; });
-      save();
-      return data.memory.facts.length < before;
-    },
-    addKnowledge: function(topic, summary, sources, keywords, fullText) {
-      if (!data) load();
-      if (!data.knowledge) data.knowledge = [];
-      var normTopic = String(topic || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
-      if (!normTopic) normTopic = 'topic_' + Date.now();
-      var existingIdx = data.knowledge.findIndex(function(k) { return k.normTopic === normTopic; });
-      var entry = {
-        id: 'kb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        topic: topic || normTopic,
-        normTopic: normTopic,
-        summary: summary || '',
-        keywords: keywords || [],
-        sources: (sources || []).map(function(s) {
-          return {
-            title: s.title || '',
-            url: s.url || '',
-            snippet: String(s.content || s.snippet || '').slice(0, 600)
-          };
-        }),
-        fullText: String(fullText || '').slice(0, 6000),
-        learnedAt: Date.now(),
-        updatedAt: Date.now(),
-        confidence: (sources && sources.length > 1) ? 'high' : 'medium'
+function parse(raw){
+  try{return raw?JSON.parse(raw):null}catch(e){return null}
+}
+
+function esc(s){
+  return String(s??'').replace(/[&<>"']/g,c=>({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+function normalise(){
+  if(!data||typeof data!=='object')data={};
+  if(!Array.isArray(data.chats))data.chats=[];
+  if(!Array.isArray(data.knowledge))data.knowledge=[];
+  if(!data.memory||typeof data.memory!=='object')data.memory={facts:[],preferences:{}};
+  if(!Array.isArray(data.memory.facts))data.memory.facts=[];
+  if(!data.stats)data.stats={};
+  if(!data.cfg)data.cfg={};
+}
+
+function readShared(){
+  const raw=localStorage.getItem(KEY);
+  if(!raw)return null;
+  return JSON.parse(raw);
+}
+
+function load(){
+  try{
+    data=readShared();
+
+    if(!data){
+      const oldApp=parse(localStorage.getItem(OLD_APP_KEY))||{};
+      const oldStorage=parse(localStorage.getItem(OLD_STORAGE_KEY))||{};
+
+      data={
+        version:1,
+        cfg:oldApp.cfg||{},
+        chats:oldApp.chats||oldStorage.chats||[],
+        currentId:oldApp.currentId||oldStorage.currentId||'',
+        knowledge:[...(oldApp.knowledge||[]),...(oldStorage.knowledge||[])],
+        memory:oldStorage.memory||{facts:[],preferences:{}},
+        stats:oldStorage.stats||{}
       };
-      if (existingIdx >= 0) {
-        entry.id = data.knowledge[existingIdx].id;
-        entry.learnedAt = data.knowledge[existingIdx].learnedAt;
-        data.knowledge[existingIdx] = entry;
-      } else {
-        data.knowledge.push(entry);
-      }
-      if (!data.stats) data.stats = {};
-      data.stats.topicsLearned = data.knowledge.length;
-      data.stats.learnCount = (data.stats.learnCount || 0) + 1;
-      save();
-      return entry;
-    },
-    searchKnowledge: function(query) {
-      if (!data) load();
-      if (!data.knowledge || !data.knowledge.length) return [];
-      var q = String(query || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
-      if (!q) return [];
-      var words = q.split(/\s+/).filter(function(w) { return w.length > 2; });
-      if (!words.length) words = q.split(/\s+/);
-      var scored = [];
-      data.knowledge.forEach(function(k) {
-        var score = 0;
-        var topicNorm = k.normTopic || '';
-        var searchText = (k.topic + ' ' + k.summary + ' ' + (k.keywords || []).join(' ') + ' ' + (k.fullText || '')).toLowerCase();
-        words.forEach(function(w) {
-          if (topicNorm.indexOf(w) !== -1) score += 12;
-          if (topicNorm === q) score += 25;
-          var occurrences = searchText.split(w).length - 1;
-          if (occurrences > 0) score += Math.min(occurrences, 8);
-          (k.keywords || []).forEach(function(kw) {
-            if (String(kw).toLowerCase() === w) score += 10;
-          });
-        });
-        if (q.length > 3 && topicNorm.indexOf(q) !== -1) score += 20;
-        if (score > 0) scored.push({ entry: k, score: score });
-      });
-      scored.sort(function(a, b) { return b.score - a.score; });
-      return scored.slice(0, 5).map(function(s) { return s.entry; });
-    },
-    getKnowledge: function() { if (!data) load(); return data.knowledge || []; },
-    removeKnowledge: function(id) {
-      if (!data) load();
-      if (!data.knowledge) return;
-      data.knowledge = data.knowledge.filter(function(k) { return k.id !== id; });
-      if (data.stats) data.stats.topicsLearned = data.knowledge.length;
-      save();
-    },
-    downloadJSON: function() {
-      if (!data) load();
-      var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'aplus-gpt-backup-' + Date.now() + '.json';
-      a.click();
-      setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
-    },
-    downloadHTML: function() {
-      if (!data) load();
-      save();
-      if (embedded) embedded.textContent = JSON.stringify(data);
-      var html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-      var blob = new Blob([html], { type: 'text/html' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'storage.html';
-      a.click();
-      setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
-    },
-    reset: function() {
-      if (!confirm('Delete ALL A+ GPT data + learned knowledge? This cannot be undone.')) return;
-      try { localStorage.removeItem(LS_KEY); } catch(e) {}
-      data = embeddedData ? JSON.parse(JSON.stringify(embeddedData)) : {};
-      if (!data.createdAt) data.createdAt = Date.now();
-      save();
-      render();
-      alert('Data reset complete.');
-    }
-  };
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, function(c) {
-      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+      // Do not silently overwrite anything: initialize only when no shared key exists.
+      normalise();
+      const serialized=JSON.stringify(data);
+      localStorage.setItem(KEY,serialized);
+      if(localStorage.getItem(KEY)!==serialized){
+        throw new Error('Initial shared storage write could not be verified.');
+      }
+    }
+
+    normalise();
+    return true;
+  }catch(e){
+    console.error(e);
+    $('connectionStatus').innerHTML='<strong class="bad">Storage error:</strong> '+esc(e.message);
+    return false;
+  }
+}
+
+function refresh(){
+  try{
+    const latest=readShared();
+    if(!latest)throw new Error('Shared storage key not found. Open index.html first.');
+    data=latest;
+    normalise();
+    render();
+    $('connectionStatus').innerHTML='<strong class="good">Connected</strong> — shared browser storage loaded successfully.';
+    return true;
+  }catch(e){
+    $('connectionStatus').innerHTML='<strong class="bad">Read failed:</strong> '+esc(e.message);
+    return false;
+  }
+}
+
+function verify(){
+  try{
+    const raw=localStorage.getItem(KEY);
+    if(!raw)throw new Error('No shared data found.');
+    const parsed=JSON.parse(raw);
+
+    const checks=[
+      ['Storage key exists',true],
+      ['JSON can be parsed',!!parsed],
+      ['Chat history is an array',Array.isArray(parsed.chats)],
+      ['Knowledge is an array',Array.isArray(parsed.knowledge)],
+      ['Memory object exists',!!parsed.memory],
+      ['Statistics object exists',!!parsed.stats]
+    ];
+
+    const passed=checks.filter(x=>x[1]).length;
+    $('verifyResult').innerHTML=
+      '<strong class="'+(passed===checks.length?'good':'bad')+'">'+passed+'/'+checks.length+' checks passed</strong><br>'+
+      checks.map(x=>(x[1]?'✓ ':'✗ ')+esc(x[0])).join('<br>');
+
+    $('connectionStatus').innerHTML=
+      '<strong class="'+(passed===checks.length?'good':'bad')+'">'+
+      (passed===checks.length?'Storage connected and verified':'Storage verification incomplete')+
+      '</strong>';
+
+    data=parsed;
+    normalise();
+    render();
+    return passed===checks.length;
+  }catch(e){
+    $('verifyResult').innerHTML='<span class="bad">Verification failed: '+esc(e.message)+'</span>';
+    return false;
+  }
+}
+
+function save(){
+  try{
+    normalise();
+    const serialized=JSON.stringify(data);
+    localStorage.setItem(KEY,serialized);
+    const check=localStorage.getItem(KEY);
+    if(check!==serialized)throw new Error('Read-back verification failed.');
+    const parsed=JSON.parse(check);
+    if(!Array.isArray(parsed.chats)||!Array.isArray(parsed.knowledge)){
+      throw new Error('Stored data structure is invalid.');
+    }
+    return true;
+  }catch(e){
+    console.error(e);
+    alert('Storage save failed: '+e.message);
+    return false;
+  }
+}
+
+function searchKnowledge(query){
+  const q=String(query||'').toLowerCase().trim();
+  if(!q)return data.knowledge||[];
+  const words=q.split(/\s+/).filter(w=>w.length>1);
+  return (data.knowledge||[]).map(k=>{
+    const title=k.title||k.topic||'';
+    const summary=k.summary||k.fullText||'';
+    const keywords=(k.keywords||[]).join(' ');
+    const hay=(title+' '+summary+' '+keywords).toLowerCase();
+    let score=0;
+    words.forEach(w=>{
+      if(hay.includes(w))score++;
+      if(title.toLowerCase().includes(w))score+=3;
     });
+    return {item:k,score};
+  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).map(x=>x.item);
+}
+
+function renderStats(){
+  const s=data.stats||{};
+  const items=[
+    ['topicsLearned',s.topicsLearned??data.knowledge.length],
+    ['learnCount',s.learnCount||0],
+    ['researchCount',s.researchCount||0],
+    ['messagesTotal',s.messagesTotal||0],
+    ['savedChats',data.chats.length],
+    ['knowledgeEntries',data.knowledge.length]
+  ];
+  $('stats').innerHTML=items.map(x=>`
+    <div class="stat">
+      <div class="value">${Number(x[1])||0}</div>
+      <div class="label">${esc(x[0])}</div>
+    </div>`).join('');
+}
+
+function renderKnowledge(){
+  const q=$('kbSearch').value;
+  const items=searchKnowledge(q);
+  if(!items.length){
+    $('kbList').innerHTML='<div class="empty">No saved knowledge found. A+ GPT mein research ya learning karke knowledge save karo.</div>';
+    return;
   }
 
-  function render() {
-    if (!data) return;
-    var stats = data.stats || {};
-    var statsEl = document.getElementById('stats');
-    if (statsEl) {
-      var keys = ['topicsLearned', 'learnCount', 'researchCount', 'messagesTotal'];
-      statsEl.innerHTML = keys.map(function(k) {
-        return '<div class="stat"><div class="value">' + (stats[k] || 0) + '</div><div class="label">' + k + '</div></div>';
-      }).join('');
-    }
-    var kbCount = document.getElementById('kbCount');
-    if (kbCount) kbCount.textContent = (data.knowledge || []).length;
-    var kbList = document.getElementById('kbList');
-    if (kbList) {
-      var search = (document.getElementById('kbSearch') || {}).value || '';
-      var items = search ? window.AplusStorage.searchKnowledge(search) : (data.knowledge || []).slice().reverse();
-      if (!items.length) {
-        kbList.innerHTML = '<div style="color:#b4b4b4;font-size:12px;">Abhi kuch nahi seekha. Chat me bolo: "research <topic>" ya "learn from https://..."</div>';
-      } else {
-        kbList.innerHTML = items.slice(0, 60).map(function(k) {
-          return '<div class="kb-item">' +
-            '<div class="title">📚 ' + escapeHtml(k.topic) + '</div>' +
-            '<div class="summary">' + escapeHtml((k.summary || '').slice(0, 260)) + ((k.summary && k.summary.length > 260) ? '...' : '') + '</div>' +
-            '<div class="meta">' + (k.sources ? k.sources.length : 0) + ' sources · Keywords: ' + escapeHtml((k.keywords || []).slice(0, 6).join(', ')) + ' · ' + new Date(k.updatedAt || k.learnedAt).toLocaleString() + '</div>' +
-            '</div>';
-        }).join('');
-      }
-    }
-    var memEl = document.getElementById('memoryView');
-    if (memEl) memEl.textContent = JSON.stringify(data.memory || {}, null, 2);
-    var chatsEl = document.getElementById('chatsView');
-    if (chatsEl) {
-      var summary = (data.chats || []).map(function(c) {
-        return { id: c.id, title: c.title, messages: (c.messages || []).length };
-      });
-      chatsEl.textContent = JSON.stringify(summary, null, 2);
-    }
-  }
+  $('kbList').innerHTML=items.slice().reverse().map(k=>{
+    const title=k.title||k.topic||'Untitled knowledge';
+    const summary=k.summary||k.fullText||'No summary available.';
+    const sources=k.sources||[];
+    const keywords=k.keywords||[];
+    const date=k.updatedAt||k.learnedAt||k.savedAt;
 
-  document.addEventListener('DOMContentLoaded', function() {
-    var searchBox = document.getElementById('kbSearch');
-    if (searchBox) searchBox.addEventListener('input', render);
-    var importInput = document.getElementById('importInput');
-    if (importInput) {
-      importInput.addEventListener('change', async function(e) {
-        var f = e.target.files[0];
-        if (!f) return;
-        try {
-          var txt = await f.text();
-          var parsed = JSON.parse(txt);
-          data = parsed;
-          if (!data.knowledge) data.knowledge = [];
-          if (!data.memory) data.memory = { facts: [], preferences: {} };
-          if (!data.stats) data.stats = {};
-          save();
-          render();
-          alert('Import successful! Knowledge + chats loaded.');
-        } catch(err) { alert('Import failed: ' + err.message); }
-        e.target.value = '';
-      });
-    }
+    return `<div class="kb-item">
+      <div class="item-title">📚 ${esc(title)}</div>
+      <div class="summary">${esc(String(summary).slice(0,700))}${String(summary).length>700?'...':''}</div>
+      <div class="meta">
+        ${sources.length} sources · ${esc(keywords.slice(0,8).join(', '))}
+        ${date?' · '+esc(new Date(date).toLocaleString()):''}
+      </div>
+      ${sources.length?'<div class="meta">'+sources.slice(0,5).map(s=>
+        s.url?'<a target="_blank" rel="noopener noreferrer" href="'+esc(s.url)+'">'+esc(s.title||s.url)+'</a>':''
+      ).join(' · ')+'</div>':''}
+    </div>`;
+  }).join('');
+}
+
+function renderChats(){
+  const q=$('chatSearch').value.trim().toLowerCase();
+  const chats=(data.chats||[]).filter(c=>{
+    if(!q)return true;
+    return String(c.title||'').toLowerCase().includes(q)||
+      (c.messages||[]).some(m=>String(m.content||'').toLowerCase().includes(q));
   });
 
-  load();
-  save();
+  if(!chats.length){
+    $('chatsList').innerHTML='<div class="empty">No saved chats found.</div>';
+    return;
+  }
+
+  $('chatsList').innerHTML=chats.slice().sort((a,b)=>
+    (b.updatedAt||0)-(a.updatedAt||0)
+  ).map(c=>`
+    <div class="chat-item">
+      <div class="item-title">💬 ${esc(c.title||'Untitled chat')}</div>
+      <div class="meta">${(c.messages||[]).length} messages · ID: ${esc(c.id||'')}</div>
+      <div class="summary">${esc((c.messages||[]).slice(-1)[0]?.content?.slice(0,180)||'Empty chat')}</div>
+    </div>`).join('');
+}
+
+function renderMemory(){
+  const mem=data.memory||{};
+  const facts=mem.facts||[];
+  if(!facts.length){
+    $('memoryList').innerHTML='<div class="empty">Abhi koi personal fact save nahi hua. Future versions mein facts management aur recall ko expand karenge.</div>';
+  }else{
+    $('memoryList').innerHTML=facts.map(f=>`
+      <div class="fact-item">
+        <div class="item-title">${esc(f.key||f.name||'Memory fact')}</div>
+        <div class="summary">${esc(typeof f.value==='string'?f.value:JSON.stringify(f.value))}</div>
+        <div class="meta">${f.ts?new Date(f.ts).toLocaleString():''}</div>
+      </div>`).join('');
+  }
+}
+
+function renderRaw(){
+  $('rawData').textContent=JSON.stringify(data,null,2);
+}
+
+function render(){
+  if(!data)return;
+  renderStats();
+  renderKnowledge();
+  renderChats();
+  renderMemory();
+  renderRaw();
+}
+
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download=name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function downloadJSON(){
+  const latest=readShared();
+  if(!latest){
+    alert('No shared data found.');
+    return;
+  }
+  downloadBlob(
+    new Blob([JSON.stringify(latest,null,2)],{type:'application/json'}),
+    'aplus-gpt-backup-'+Date.now()+'.json'
+  );
+}
+
+function importJSON(file){
+  const reader=new FileReader();
+  reader.onload=()=>{
+    try{
+      const imported=JSON.parse(reader.result);
+      if(!Array.isArray(imported.chats)&&!Array.isArray(imported.knowledge)){
+        throw new Error('Invalid A+ GPT backup format.');
+      }
+
+      if(!confirm('Import backup? Existing data will be merged, not deleted.'))return;
+
+      const current=readShared()||{};
+      const merged={
+        ...current,
+        ...imported,
+        chats:[...(imported.chats||[]),...(current.chats||[])],
+        knowledge:[...(imported.knowledge||[]),...(current.knowledge||[])],
+        memory:{
+          ...(imported.memory||{}),
+          ...(current.memory||{}),
+          facts:[
+            ...((imported.memory||{}).facts||[]),
+            ...((current.memory||{}).facts||[])
+          ]
+        },
+        stats:{
+          ...(imported.stats||{}),
+          ...(current.stats||{})
+        }
+      };
+
+      // Deduplicate chat IDs and knowledge records.
+      const seenChats=new Set();
+      merged.chats=merged.chats.filter(c=>{
+        const id=String(c.id||'');
+        if(!id||seenChats.has(id))return false;
+        seenChats.add(id);
+        return true;
+      });
+
+      const seenKnowledge=new Set();
+      merged.knowledge=merged.knowledge.filter(k=>{
+        const id=String(k.id||'');
+        const key=id||String(k.title||k.topic||'')+'|'+String(k.summary||'');
+        if(seenKnowledge.has(key))return false;
+        seenKnowledge.add(key);
+        return true;
+      });
+
+      data=merged;
+      normalise();
+      if(!save())throw new Error('Could not verify imported data.');
+      render();
+      verify();
+      alert('Backup imported. Shared storage read-back verification succeeded.');
+    }catch(e){
+      alert('Import failed: '+e.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+window.AplusStorage={
+  refresh:refresh,
+  verify:verify,
+  save:save,
+  getData:function(){return data;},
+  get:function(k){return data?.[k];},
+  set:function(k,v){data[k]=v;save();render();return v;},
+  rememberFact:function(key,value){
+    normalise();
+    const k=String(key||'').toLowerCase().trim();
+    if(!k)return false;
+    const found=data.memory.facts.find(f=>f.key===k);
+    if(found){found.value=value;found.ts=Date.now();}
+    else data.memory.facts.push({key:k,value:value,ts:Date.now()});
+    save();render();return true;
+  },
+  recallFact:function(key){
+    const k=String(key||'').toLowerCase().trim();
+    return data?.memory?.facts?.find(f=>f.key===k)?.value??null;
+  },
+  forgetFact:function(key){
+    const k=String(key||'').toLowerCase().trim();
+    const before=data.memory.facts.length;
+    data.memory.facts=data.memory.facts.filter(f=>f.key!==k);
+    save();render();
+    return data.memory.facts.length<before;
+  },
+  searchKnowledge:searchKnowledge,
+  getKnowledge:function(){return data?.knowledge||[];},
+  addKnowledge:function(topic,summary,sources,keywords,fullText){
+    const title=String(topic||'Untitled knowledge');
+    const entry={
+      id:'kb_'+Date.now(),
+      title,
+      topic:title,
+      summary:summary||'',
+      sources:sources||[],
+      keywords:keywords||[],
+      fullText:fullText||'',
+      learnedAt:Date.now(),
+      updatedAt:Date.now()
+    };
+    data.knowledge.push(entry);
+    data.stats.learnCount=(data.stats.learnCount||0)+1;
+    data.stats.topicsLearned=data.knowledge.length;
+    save();render();
+    return entry;
+  },
+  removeKnowledge:function(id){
+    data.knowledge=data.knowledge.filter(k=>k.id!==id);
+    data.stats.topicsLearned=data.knowledge.length;
+    save();render();
+  },
+  downloadJSON:downloadJSON,
+  reset:function(){
+    alert('Safety lock: Reset is disabled in this version. Export a backup before making any manual changes.');
+  }
+};
+
+$('kbSearch').addEventListener('input',renderKnowledge);
+$('chatSearch').addEventListener('input',renderChats);
+$('importInput').addEventListener('change',e=>{
+  const file=e.target.files?.[0];
+  if(file)importJSON(file);
+  e.target.value='';
+});
+
+if(load()){
   render();
-  setInterval(render, 2000);
+  verify();
+}else{
+  $('rawData').textContent='Unable to read shared data.';
+}
 })();
 </script>
 </body>
