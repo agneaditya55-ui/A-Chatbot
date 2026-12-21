@@ -3,24 +3,24 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>A+ GPT Storage</title>
+<title>A+ GPT Storage & Knowledge Engine</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background: #171717; color: #ececec; padding: 16px; font-size: 14px; line-height: 1.5;
   }
-  h1 { font-size: 20px; margin-bottom: 4px; }
+  h1 { font-size: 20px; margin-bottom: 4px; color: #10a37f; }
   .sub { color: #b4b4b4; font-size: 12px; margin-bottom: 16px; }
   .section {
     background: #212121; padding: 14px; border-radius: 10px;
     margin-bottom: 12px; border: 1px solid #333;
   }
-  .section h2 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+  .section h2 { font-size: 14px; font-weight: 600; margin-bottom: 10px; color: #fff; }
   .stats { display: flex; gap: 8px; flex-wrap: wrap; }
   .stat {
     background: #2f2f2f; padding: 10px 14px; border-radius: 8px;
-    min-width: 90px; text-align: center;
+    min-width: 95px; text-align: center;
   }
   .stat .value { font-size: 20px; font-weight: 700; color: #10a37f; }
   .stat .label { font-size: 11px; color: #b4b4b4; margin-top: 2px; }
@@ -34,15 +34,28 @@
   button.danger:hover { background: #e55a5a; }
   pre {
     background: #0d0d0d; padding: 10px; border-radius: 6px;
-    overflow: auto; max-height: 300px; font-size: 11px;
+    overflow: auto; max-height: 260px; font-size: 11px;
     font-family: 'Monaco', 'Menlo', monospace; border: 1px solid #333;
+    white-space: pre-wrap; word-break: break-word;
   }
+  .search-box {
+    width: 100%; padding: 10px; background: #2f2f2f;
+    border: 1px solid #3d3d3d; border-radius: 8px;
+    color: #ececec; font-size: 13px; margin-bottom: 10px; outline: none;
+  }
+  .kb-item {
+    background: #2f2f2f; padding: 10px 12px; border-radius: 8px;
+    margin-bottom: 8px; font-size: 12px; border-left: 3px solid #10a37f;
+  }
+  .kb-item .title { font-weight: 600; color: #10a37f; font-size: 13px; }
+  .kb-item .summary { color: #ddd; margin-top: 4px; }
+  .kb-item .meta { color: #888; font-size: 10px; margin-top: 4px; }
 </style>
 </head>
 <body>
 
-<h1>🗄️ A+ GPT Storage Engine</h1>
-<p class="sub">Ye file A+ GPT ka pura data rakhti hai. index.html ise iframe se load karta hai. GitHub Pages pe host karo for best results.</p>
+<h1>🗄️ A+ GPT Storage & Knowledge Engine</h1>
+<p class="sub">Ye file A+ GPT ka pura data + learned knowledge rakhti hai. Jab bhi bot kuch naya seekhta hai, wo yahan save hota hai. Download button dabakar latest storage.html ko GitHub pe replace karo.</p>
 
 <div class="section">
   <h2>📊 Live Stats</h2>
@@ -50,33 +63,40 @@
 </div>
 
 <div class="section">
-  <h2>💾 Data Actions</h2>
-  <button onclick="AplusStorage.downloadHTML()">⬇️ Download Latest storage.html</button>
-  <button onclick="AplusStorage.downloadJSON()">⬇️ Download JSON</button>
+  <h2>💾 Data Sync Actions</h2>
+  <button onclick="AplusStorage.downloadHTML()">⬇️ Download Latest storage.html (Save Learned Data)</button>
+  <button onclick="AplusStorage.downloadJSON()">⬇️ Download JSON Backup</button>
   <button onclick="document.getElementById('importInput').click()">⬆️ Import JSON</button>
   <button class="danger" onclick="AplusStorage.reset()">🗑️ Reset All Data</button>
   <input type="file" id="importInput" accept=".json" style="display:none">
 </div>
 
 <div class="section">
-  <h2>🧠 Memory (Facts & Learnings)</h2>
-  <pre id="memoryView">Loading...</pre>
+  <h2>🧠 Learned Knowledge Base (<span id="kbCount">0</span> topics)</h2>
+  <input type="text" class="search-box" id="kbSearch" placeholder="Search learned knowledge...">
+  <div id="kbList"></div>
 </div>
 
 <div class="section">
-  <h2>💬 Chats</h2>
+  <h2>💬 Saved Chats</h2>
   <pre id="chatsView">Loading...</pre>
 </div>
 
+<div class="section">
+  <h2>👤 Memory (Facts)</h2>
+  <pre id="memoryView">Loading...</pre>
+</div>
+
+<!-- ===== EMBEDDED KNOWLEDGE DATA (auto-updated before download) ===== -->
 <script id="aplus-data" type="application/json">
 {
-  "version": 1,
+  "version": 3,
   "createdAt": 0,
   "memory": {
     "facts": [],
-    "learned": [],
     "preferences": {}
   },
+  "knowledge": [],
   "chats": [],
   "currentId": "",
   "settings": {
@@ -88,8 +108,8 @@
   "stats": {
     "messagesTotal": 0,
     "researchCount": 0,
-    "filesModified": 0,
-    "chatsCount": 0
+    "learnCount": 0,
+    "topicsLearned": 0
   }
 }
 </script>
@@ -97,179 +117,295 @@
 <script>
 (function() {
   'use strict';
-  const LS_KEY = 'aplusgpt_storage';
+  var LS_KEY = 'aplusgpt_storage_v3';
 
-  let data = null;
-  const embedded = document.getElementById('aplus-data');
-  let embeddedData = null;
+  var data = null;
+  var embedded = document.getElementById('aplus-data');
+  var embeddedData = null;
   try { embeddedData = JSON.parse(embedded.textContent); } catch(e) {}
 
   function load() {
     try {
-      const raw = localStorage.getItem(LS_KEY);
+      var raw = localStorage.getItem(LS_KEY);
       if (raw) {
         data = JSON.parse(raw);
-        // Ensure all default keys exist
         if (embeddedData) {
-          for (const k in embeddedData) {
+          for (var k in embeddedData) {
             if (!(k in data)) data[k] = JSON.parse(JSON.stringify(embeddedData[k]));
           }
         }
+        if (!data.knowledge) data.knowledge = [];
+        if (!data.memory) data.memory = { facts: [], preferences: {} };
+        if (!data.memory.facts) data.memory.facts = [];
+        if (!data.stats) data.stats = {};
         return;
       }
     } catch(e) { console.warn('load error', e); }
     data = embeddedData ? JSON.parse(JSON.stringify(embeddedData)) : {};
     if (!data.createdAt) data.createdAt = Date.now();
+    if (!data.knowledge) data.knowledge = [];
+    if (!data.memory) data.memory = { facts: [], preferences: {} };
+    if (!data.memory.facts) data.memory.facts = [];
+    if (!data.stats) data.stats = {};
   }
 
   function save() {
     try {
       localStorage.setItem(LS_KEY, JSON.stringify(data));
-      // Also update embedded JSON so downloadHTML captures latest state
       if (embedded) embedded.textContent = JSON.stringify(data);
     } catch(e) { console.warn('save error', e); }
   }
 
   window.AplusStorage = {
-    init() { load(); return this; },
+    init: function() { load(); save(); return this; },
 
-    get(key) {
-      if (!data) load();
-      return data[key];
-    },
+    get: function(k) { if (!data) load(); return data[k]; },
 
-    set(key, value) {
-      if (!data) load();
-      data[key] = value;
-      save();
-      return value;
-    },
+    set: function(k, v) { if (!data) load(); data[k] = v; save(); return v; },
 
-    append(key, item) {
-      if (!data) load();
-      if (!Array.isArray(data[key])) data[key] = [];
-      data[key].push(item);
-      save();
-      return item;
-    },
+    getData: function() { if (!data) load(); return data; },
 
-    getData() { if (!data) load(); return data; },
+    save: function() { save(); },
 
-    save() { save(); },
-
-    bumpStat(stat, by) {
+    bumpStat: function(stat, by) {
       if (!data) load();
       if (!data.stats) data.stats = {};
       data.stats[stat] = (data.stats[stat] || 0) + (by === undefined ? 1 : by);
       save();
     },
 
-    rememberFact(key, value) {
+    rememberFact: function(key, value) {
       if (!data) load();
-      if (!data.memory) data.memory = { facts: [], learned: [], preferences: {} };
-      const existing = data.memory.facts.find(function(f) { return f.key === key; });
-      if (existing) {
-        existing.value = value;
-        existing.ts = Date.now();
-      } else {
-        data.memory.facts.push({ key: key, value: value, ts: Date.now() });
-      }
+      if (!data.memory) data.memory = { facts: [], preferences: {} };
+      if (!data.memory.facts) data.memory.facts = [];
+      var kNorm = String(key || '').toLowerCase().trim();
+      var existing = data.memory.facts.find(function(f) { return f.key === kNorm; });
+      if (existing) { existing.value = value; existing.ts = Date.now(); }
+      else data.memory.facts.push({ key: kNorm, value: value, ts: Date.now() });
       save();
       return true;
     },
 
-    recallFact(key) {
+    recallFact: function(key) {
       if (!data) load();
       if (!data.memory || !data.memory.facts) return null;
-      const f = data.memory.facts.find(function(f) { return f.key === key; });
+      var kNorm = String(key || '').toLowerCase().trim();
+      var f = data.memory.facts.find(function(f) { return f.key === kNorm; });
       return f ? f.value : null;
     },
 
-    learn(topic, content) {
+    forgetFact: function(key) {
       if (!data) load();
-      if (!data.memory) data.memory = { facts: [], learned: [], preferences: {} };
-      data.memory.learned.push({ topic: topic, content: content, ts: Date.now() });
-      if (data.memory.learned.length > 1000) {
-        data.memory.learned = data.memory.learned.slice(-1000);
-      }
+      if (!data.memory || !data.memory.facts) return false;
+      var kNorm = String(key || '').toLowerCase().trim();
+      var before = data.memory.facts.length;
+      data.memory.facts = data.memory.facts.filter(function(f) { return f.key !== kNorm; });
       save();
-      return true;
+      return data.memory.facts.length < before;
     },
 
-    downloadJSON() {
+    // ===== KNOWLEDGE ENGINE =====
+    addKnowledge: function(topic, summary, sources, keywords, fullText) {
       if (!data) load();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a');
+      if (!data.knowledge) data.knowledge = [];
+
+      var normTopic = String(topic || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+      if (!normTopic) normTopic = 'topic_' + Date.now();
+
+      var existingIdx = data.knowledge.findIndex(function(k) {
+        return k.normTopic === normTopic;
+      });
+
+      var entry = {
+        id: 'kb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        topic: topic || normTopic,
+        normTopic: normTopic,
+        summary: summary || '',
+        keywords: keywords || [],
+        sources: (sources || []).map(function(s) {
+          return {
+            title: s.title || '',
+            url: s.url || '',
+            snippet: String(s.content || s.snippet || '').slice(0, 600)
+          };
+        }),
+        fullText: String(fullText || '').slice(0, 6000),
+        learnedAt: Date.now(),
+        updatedAt: Date.now(),
+        confidence: (sources && sources.length > 1) ? 'high' : 'medium'
+      };
+
+      if (existingIdx >= 0) {
+        entry.id = data.knowledge[existingIdx].id;
+        entry.learnedAt = data.knowledge[existingIdx].learnedAt;
+        data.knowledge[existingIdx] = entry;
+      } else {
+        data.knowledge.push(entry);
+      }
+
+      if (!data.stats) data.stats = {};
+      data.stats.topicsLearned = data.knowledge.length;
+      data.stats.learnCount = (data.stats.learnCount || 0) + 1;
+
+      save();
+      return entry;
+    },
+
+    searchKnowledge: function(query) {
+      if (!data) load();
+      if (!data.knowledge || !data.knowledge.length) return [];
+      var q = String(query || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+      if (!q) return [];
+
+      var words = q.split(/\s+/).filter(function(w) { return w.length > 2; });
+      if (!words.length) words = q.split(/\s+/);
+
+      var scored = [];
+      data.knowledge.forEach(function(k) {
+        var score = 0;
+        var topicNorm = k.normTopic || '';
+        var searchText = (k.topic + ' ' + k.summary + ' ' + (k.keywords || []).join(' ') + ' ' + (k.fullText || '')).toLowerCase();
+
+        words.forEach(function(w) {
+          if (topicNorm.indexOf(w) !== -1) score += 12;
+          if (topicNorm === q) score += 25;
+          var occurrences = searchText.split(w).length - 1;
+          if (occurrences > 0) score += Math.min(occurrences, 8);
+          (k.keywords || []).forEach(function(kw) {
+            if (String(kw).toLowerCase() === w) score += 10;
+          });
+        });
+
+        // Also check whole query substring in topic
+        if (q.length > 3 && topicNorm.indexOf(q) !== -1) score += 20;
+
+        if (score > 0) scored.push({ entry: k, score: score });
+      });
+
+      scored.sort(function(a, b) { return b.score - a.score; });
+      return scored.slice(0, 5).map(function(s) { return s.entry; });
+    },
+
+    getKnowledge: function() {
+      if (!data) load();
+      return data.knowledge || [];
+    },
+
+    removeKnowledge: function(id) {
+      if (!data) load();
+      if (!data.knowledge) return;
+      data.knowledge = data.knowledge.filter(function(k) { return k.id !== id; });
+      if (data.stats) data.stats.topicsLearned = data.knowledge.length;
+      save();
+    },
+
+    downloadJSON: function() {
+      if (!data) load();
+      var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'aplus-gpt-data.json';
+      a.download = 'aplus-gpt-backup-' + Date.now() + '.json';
       a.click();
       setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
     },
 
-    downloadHTML() {
+    downloadHTML: function() {
       if (!data) load();
-      save(); // ensure embedded JSON is up to date
-      const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-      const blob = new Blob([html], { type: 'text/html' });
-      const a = document.createElement('a');
+      save();
+      // Ensure embedded JSON is clean and updated
+      if (embedded) {
+        embedded.textContent = JSON.stringify(data);
+      }
+      var html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+      var blob = new Blob([html], { type: 'text/html' });
+      var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'storage.html';
       a.click();
       setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
     },
 
-    reset() {
-      if (!confirm('Delete ALL A+ GPT data? This cannot be undone.')) return;
+    reset: function() {
+      if (!confirm('Delete ALL A+ GPT data + learned knowledge? This cannot be undone.')) return;
       try { localStorage.removeItem(LS_KEY); } catch(e) {}
-      load();
+      data = embeddedData ? JSON.parse(JSON.stringify(embeddedData)) : {};
+      if (!data.createdAt) data.createdAt = Date.now();
       save();
       render();
-      alert('Data reset. Reload karo sab pages ko.');
+      alert('Data reset complete.');
     }
   };
 
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function(c) {
+      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+    });
+  }
+
   function render() {
     if (!data) return;
-    const stats = data.stats || {};
-    const statsEl = document.getElementById('stats');
+
+    var stats = data.stats || {};
+    var statsEl = document.getElementById('stats');
     if (statsEl) {
-      const keys = Object.keys(stats);
-      if (!keys.length) {
-        statsEl.innerHTML = '<span style="color:#b4b4b4;font-size:12px;">Abhi koi stats nahi</span>';
+      var keys = ['topicsLearned', 'learnCount', 'researchCount', 'messagesTotal'];
+      statsEl.innerHTML = keys.map(function(k) {
+        return '<div class="stat"><div class="value">' + (stats[k] || 0) + '</div><div class="label">' + k + '</div></div>';
+      }).join('');
+    }
+
+    var kbCount = document.getElementById('kbCount');
+    if (kbCount) kbCount.textContent = (data.knowledge || []).length;
+
+    var kbList = document.getElementById('kbList');
+    if (kbList) {
+      var search = (document.getElementById('kbSearch') || {}).value || '';
+      var items = search ? window.AplusStorage.searchKnowledge(search) : (data.knowledge || []).slice().reverse();
+      if (!items.length) {
+        kbList.innerHTML = '<div style="color:#b4b4b4;font-size:12px;">Abhi kuch nahi seekha. Chat me bolo: "research <topic>" ya "learn from https://..."</div>';
       } else {
-        statsEl.innerHTML = keys.map(function(k) {
-          return '<div class="stat"><div class="value">' + (stats[k] || 0) + '</div><div class="label">' + k + '</div></div>';
+        kbList.innerHTML = items.slice(0, 60).map(function(k) {
+          return '<div class="kb-item">' +
+            '<div class="title">📚 ' + escapeHtml(k.topic) + '</div>' +
+            '<div class="summary">' + escapeHtml((k.summary || '').slice(0, 260)) + ((k.summary && k.summary.length > 260) ? '...' : '') + '</div>' +
+            '<div class="meta">' + (k.sources ? k.sources.length : 0) + ' sources · Keywords: ' + escapeHtml((k.keywords || []).slice(0, 6).join(', ')) + ' · ' + new Date(k.updatedAt || k.learnedAt).toLocaleString() + '</div>' +
+            '</div>';
         }).join('');
       }
     }
-    const memEl = document.getElementById('memoryView');
+
+    var memEl = document.getElementById('memoryView');
     if (memEl) memEl.textContent = JSON.stringify(data.memory || {}, null, 2);
-    const chatsEl = document.getElementById('chatsView');
+
+    var chatsEl = document.getElementById('chatsView');
     if (chatsEl) {
-      const summary = (data.chats || []).map(function(c) {
+      var summary = (data.chats || []).map(function(c) {
         return { id: c.id, title: c.title, messages: (c.messages || []).length };
       });
       chatsEl.textContent = JSON.stringify(summary, null, 2);
     }
   }
 
-  // Import handler
   document.addEventListener('DOMContentLoaded', function() {
-    const inp = document.getElementById('importInput');
-    if (inp) {
-      inp.addEventListener('change', async function(e) {
-        const f = e.target.files[0];
+    var searchBox = document.getElementById('kbSearch');
+    if (searchBox) searchBox.addEventListener('input', render);
+
+    var importInput = document.getElementById('importInput');
+    if (importInput) {
+      importInput.addEventListener('change', async function(e) {
+        var f = e.target.files[0];
         if (!f) return;
         try {
-          const txt = await f.text();
-          const parsed = JSON.parse(txt);
+          var txt = await f.text();
+          var parsed = JSON.parse(txt);
           data = parsed;
+          if (!data.knowledge) data.knowledge = [];
+          if (!data.memory) data.memory = { facts: [], preferences: {} };
+          if (!data.stats) data.stats = {};
           save();
           render();
-          alert('Import successful!');
-        } catch(err) {
-          alert('Import failed: ' + err.message);
-        }
+          alert('Import successful! Knowledge + chats loaded.');
+        } catch(err) { alert('Import failed: ' + err.message); }
         e.target.value = '';
       });
     }
@@ -278,7 +414,7 @@
   load();
   save();
   render();
-  setInterval(render, 1500);
+  setInterval(render, 2000);
 })();
 </script>
 </body>
