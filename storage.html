@@ -87,7 +87,6 @@
   <pre id="memoryView">Loading...</pre>
 </div>
 
-<!-- ===== EMBEDDED KNOWLEDGE DATA (auto-updated before download) ===== -->
 <script id="aplus-data" type="application/json">
 {
   "version": 3,
@@ -158,22 +157,16 @@
 
   window.AplusStorage = {
     init: function() { load(); save(); return this; },
-
     get: function(k) { if (!data) load(); return data[k]; },
-
     set: function(k, v) { if (!data) load(); data[k] = v; save(); return v; },
-
     getData: function() { if (!data) load(); return data; },
-
     save: function() { save(); },
-
     bumpStat: function(stat, by) {
       if (!data) load();
       if (!data.stats) data.stats = {};
       data.stats[stat] = (data.stats[stat] || 0) + (by === undefined ? 1 : by);
       save();
     },
-
     rememberFact: function(key, value) {
       if (!data) load();
       if (!data.memory) data.memory = { facts: [], preferences: {} };
@@ -185,7 +178,6 @@
       save();
       return true;
     },
-
     recallFact: function(key) {
       if (!data) load();
       if (!data.memory || !data.memory.facts) return null;
@@ -193,7 +185,6 @@
       var f = data.memory.facts.find(function(f) { return f.key === kNorm; });
       return f ? f.value : null;
     },
-
     forgetFact: function(key) {
       if (!data) load();
       if (!data.memory || !data.memory.facts) return false;
@@ -203,19 +194,12 @@
       save();
       return data.memory.facts.length < before;
     },
-
-    // ===== KNOWLEDGE ENGINE =====
     addKnowledge: function(topic, summary, sources, keywords, fullText) {
       if (!data) load();
       if (!data.knowledge) data.knowledge = [];
-
       var normTopic = String(topic || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
       if (!normTopic) normTopic = 'topic_' + Date.now();
-
-      var existingIdx = data.knowledge.findIndex(function(k) {
-        return k.normTopic === normTopic;
-      });
-
+      var existingIdx = data.knowledge.findIndex(function(k) { return k.normTopic === normTopic; });
       var entry = {
         id: 'kb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         topic: topic || normTopic,
@@ -234,7 +218,6 @@
         updatedAt: Date.now(),
         confidence: (sources && sources.length > 1) ? 'high' : 'medium'
       };
-
       if (existingIdx >= 0) {
         entry.id = data.knowledge[existingIdx].id;
         entry.learnedAt = data.knowledge[existingIdx].learnedAt;
@@ -242,30 +225,24 @@
       } else {
         data.knowledge.push(entry);
       }
-
       if (!data.stats) data.stats = {};
       data.stats.topicsLearned = data.knowledge.length;
       data.stats.learnCount = (data.stats.learnCount || 0) + 1;
-
       save();
       return entry;
     },
-
     searchKnowledge: function(query) {
       if (!data) load();
       if (!data.knowledge || !data.knowledge.length) return [];
       var q = String(query || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
       if (!q) return [];
-
       var words = q.split(/\s+/).filter(function(w) { return w.length > 2; });
       if (!words.length) words = q.split(/\s+/);
-
       var scored = [];
       data.knowledge.forEach(function(k) {
         var score = 0;
         var topicNorm = k.normTopic || '';
         var searchText = (k.topic + ' ' + k.summary + ' ' + (k.keywords || []).join(' ') + ' ' + (k.fullText || '')).toLowerCase();
-
         words.forEach(function(w) {
           if (topicNorm.indexOf(w) !== -1) score += 12;
           if (topicNorm === q) score += 25;
@@ -275,22 +252,13 @@
             if (String(kw).toLowerCase() === w) score += 10;
           });
         });
-
-        // Also check whole query substring in topic
         if (q.length > 3 && topicNorm.indexOf(q) !== -1) score += 20;
-
         if (score > 0) scored.push({ entry: k, score: score });
       });
-
       scored.sort(function(a, b) { return b.score - a.score; });
       return scored.slice(0, 5).map(function(s) { return s.entry; });
     },
-
-    getKnowledge: function() {
-      if (!data) load();
-      return data.knowledge || [];
-    },
-
+    getKnowledge: function() { if (!data) load(); return data.knowledge || []; },
     removeKnowledge: function(id) {
       if (!data) load();
       if (!data.knowledge) return;
@@ -298,7 +266,6 @@
       if (data.stats) data.stats.topicsLearned = data.knowledge.length;
       save();
     },
-
     downloadJSON: function() {
       if (!data) load();
       var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -308,14 +275,10 @@
       a.click();
       setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
     },
-
     downloadHTML: function() {
       if (!data) load();
       save();
-      // Ensure embedded JSON is clean and updated
-      if (embedded) {
-        embedded.textContent = JSON.stringify(data);
-      }
+      if (embedded) embedded.textContent = JSON.stringify(data);
       var html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
       var blob = new Blob([html], { type: 'text/html' });
       var a = document.createElement('a');
@@ -324,7 +287,6 @@
       a.click();
       setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
     },
-
     reset: function() {
       if (!confirm('Delete ALL A+ GPT data + learned knowledge? This cannot be undone.')) return;
       try { localStorage.removeItem(LS_KEY); } catch(e) {}
@@ -344,7 +306,6 @@
 
   function render() {
     if (!data) return;
-
     var stats = data.stats || {};
     var statsEl = document.getElementById('stats');
     if (statsEl) {
@@ -353,10 +314,8 @@
         return '<div class="stat"><div class="value">' + (stats[k] || 0) + '</div><div class="label">' + k + '</div></div>';
       }).join('');
     }
-
     var kbCount = document.getElementById('kbCount');
     if (kbCount) kbCount.textContent = (data.knowledge || []).length;
-
     var kbList = document.getElementById('kbList');
     if (kbList) {
       var search = (document.getElementById('kbSearch') || {}).value || '';
@@ -373,10 +332,8 @@
         }).join('');
       }
     }
-
     var memEl = document.getElementById('memoryView');
     if (memEl) memEl.textContent = JSON.stringify(data.memory || {}, null, 2);
-
     var chatsEl = document.getElementById('chatsView');
     if (chatsEl) {
       var summary = (data.chats || []).map(function(c) {
@@ -389,7 +346,6 @@
   document.addEventListener('DOMContentLoaded', function() {
     var searchBox = document.getElementById('kbSearch');
     if (searchBox) searchBox.addEventListener('input', render);
-
     var importInput = document.getElementById('importInput');
     if (importInput) {
       importInput.addEventListener('change', async function(e) {
