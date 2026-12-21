@@ -274,6 +274,7 @@ function safeUrl(raw) {
    AI ENGINE
 ================================ */
 
+
 async function runAI(env, messages, maxTokens = 1200) {
   if (!env.AI) {
     throw new Error("Cloudflare AI binding is missing.");
@@ -311,11 +312,69 @@ async function runAI(env, messages, maxTokens = 1200) {
   );
 
   if (!answer) {
-    throw new Error("AI returned an empty response.");
+    // Safe diagnostic: response structure only.
+    // Never log prompts, passwords, tokens or generated text.
+    const describeValue = value => {
+      if (value === null) return "null";
+
+      if (Array.isArray(value)) {
+        return {
+          type: "array",
+          length: value.length
+        };
+      }
+
+      if (typeof value === "string") {
+        return {
+          type: "string",
+          length: value.length
+        };
+      }
+
+      if (typeof value !== "object") {
+        return typeof value;
+      }
+
+      return {
+        type: "object",
+        keys: Object.keys(value).slice(0, 30)
+      };
+    };
+
+    const responseDiagnostic = {
+      model,
+      topLevel: describeValue(result),
+      resultField: describeValue(result?.result),
+      responseField: describeValue(result?.response),
+      contentField: describeValue(result?.content),
+      choicesField: describeValue(result?.choices),
+      firstChoice: describeValue(result?.choices?.[0]),
+      firstMessage: describeValue(result?.choices?.[0]?.message),
+      firstMessageContent: describeValue(
+        result?.choices?.[0]?.message?.content
+      ),
+      nestedChoices: describeValue(result?.result?.choices),
+      nestedFirstMessage: describeValue(
+        result?.result?.choices?.[0]?.message
+      ),
+      nestedMessageContent: describeValue(
+        result?.result?.choices?.[0]?.message?.content
+      )
+    };
+
+    console.error(
+      "A+ GPT AI RESPONSE SHAPE",
+      responseDiagnostic
+    );
+
+    throw new Error(
+      "AI returned an empty response. Response structure diagnostic was logged."
+    );
   }
 
   return answer.trim();
 }
+
 
 /* ================================
    WEBSITE READING
