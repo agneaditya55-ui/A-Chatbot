@@ -107,7 +107,6 @@
     font-weight: 500; white-space: nowrap; cursor: help; flex-shrink: 0;
   }
   .storage-badge.ok { color: var(--accent); }
-  .storage-badge.warn { color: #f0ad4e; }
   .storage-badge.error { color: #ff6b6b; }
 
   #messages {
@@ -343,25 +342,6 @@
 </head>
 <body>
 
-<script>
-// SELF-MODIFY AUTO-APPLY — wrapped in try/catch to never crash
-(function() {
-  try {
-    if (sessionStorage.getItem('aplusgpt_applying') === '1') {
-      sessionStorage.removeItem('aplusgpt_applying');
-      return;
-    }
-    var saved = localStorage.getItem('aplusgpt_source');
-    if (saved && saved.length > 100) {
-      sessionStorage.setItem('aplusgpt_applying', '1');
-      document.open();
-      document.write(saved);
-      document.close();
-    }
-  } catch(e) {}
-})();
-</script>
-
 <aside id="sidebar">
   <div class="sidebar-header">
     <div class="brand">
@@ -376,7 +356,6 @@
     <button class="footer-btn" id="settingsBtn">⚙️ Settings</button>
     <button class="footer-btn" id="sourceBtn">📝 Edit Source</button>
     <button class="footer-btn" id="exportBtn">⬇️ Export Chat</button>
-    <button class="footer-btn" id="storageBtn">🗄️ Open Storage</button>
   </div>
 </aside>
 <div id="sidebar-backdrop"></div>
@@ -403,7 +382,7 @@
   <div class="modal">
     <div class="modal-header">
       <h2>Settings</h2>
-      <button class="icon-btn" onclick="document.getElementById('settingsModal').classList.remove('show')">✕</button>
+      <button class="icon-btn" data-close-modal="settingsModal">✕</button>
     </div>
     <div class="modal-body">
       <label>API Endpoint (OpenAI-compatible)</label>
@@ -417,7 +396,7 @@
       <div class="diag-box" id="diagInfo">Loading...</div>
     </div>
     <div class="modal-footer">
-      <button class="btn" onclick="document.getElementById('settingsModal').classList.remove('show')">Cancel</button>
+      <button class="btn" data-close-modal="settingsModal">Cancel</button>
       <button class="btn btn-primary" id="saveSettingsBtn">Save</button>
     </div>
   </div>
@@ -427,7 +406,7 @@
   <div class="modal">
     <div class="modal-header">
       <h2>Edit A+ GPT Source (Self-Modify)</h2>
-      <button class="icon-btn" onclick="document.getElementById('sourceModal').classList.remove('show')">✕</button>
+      <button class="icon-btn" data-close-modal="sourceModal">✕</button>
     </div>
     <div class="modal-body">
       <textarea id="sourceEditor" spellcheck="false"></textarea>
@@ -441,18 +420,12 @@
 </div>
 
 <script>
-// ===== A+ GPT ENGINE =====
-// Wrapped in a single function so a boot error can NEVER prevent listeners from binding.
 (function() {
   'use strict';
 
-  // ---------- IMMEDIATE: bind listeners before any storage access ----------
-  // We use event delegation on document for reliability — if child elements are missing,
-  // clicks still route to handlers and we log a clear error.
-
-  var LS_KEY = 'aplusgpt_storage';
+  // ---------- Helpers ----------
+  var LS_KEY = 'aplusgpt_storage_v2';
   var SELF_KEY = 'aplusgpt_source';
-
   function $(id) { return document.getElementById(id); }
   function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
   function escapeHtml(s) {
@@ -467,7 +440,7 @@
     console.error('[A+ GPT]', msg);
   }
 
-  // ---------- Storage: 100% safe, never crashes ----------
+  // ---------- Storage ----------
   var storage = {
     data: null,
     mode: 'unknown',
@@ -478,20 +451,18 @@
           var parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') {
             this.data = parsed;
-            this.mode = 'localStorage';
+            this.mode = 'saved';
             return;
           }
         }
       } catch(e) {
-        // Corrupt data — remove it and continue
         try { localStorage.removeItem(LS_KEY); } catch(e2) {}
       }
-      // Try test write
       try {
-        localStorage.setItem('__aplus_test__', '1');
-        localStorage.removeItem('__aplus_test__');
+        localStorage.setItem('__aplus_test_v2__', '1');
+        localStorage.removeItem('__aplus_test_v2__');
         this.data = this._fresh();
-        this.mode = 'localStorage';
+        this.mode = 'saved';
         this._save();
       } catch(e) {
         this.data = this._fresh();
@@ -500,7 +471,7 @@
     },
     _fresh: function() {
       return {
-        version: 1, createdAt: Date.now(),
+        version: 2, createdAt: Date.now(),
         memory: { facts: [], learned: [], preferences: {} },
         chats: [], currentId: '',
         settings: {
@@ -512,7 +483,7 @@
       };
     },
     _save: function() {
-      if (this.mode === 'localStorage') {
+      if (this.mode === 'saved') {
         try { localStorage.setItem(LS_KEY, JSON.stringify(this.data)); } catch(e) {}
       }
     },
@@ -521,4 +492,759 @@
     bumpStat: function(s, b) {
       if (!this.data) this._load();
       if (!this.data.stats) this.data.stats = {};
-      this.data.stats[s] = (this.data.stats[s] || 0) + (b === undefined 
+      this.data.stats[s] = (this.data.stats[s] || 0) + (b === undefined ? 1 : b);
+      this._save();
+    },
+    rememberFact: function(k, v) {
+      if (!this.data) this._load();
+      if (!this.data.memory) this.data.memory = { facts: [], learned: [], preferences: {} };
+      var e = this.data.memory.facts.find(function(f) { return f.key === k; });
+      if (e) { e.value = v; e.ts = Date.now(); }
+      else this.data.memory.facts.push({ key: k, value: v, ts: Date.now() });
+      this._save();
+      return true;
+    },
+    recallFact: function(k) {
+      if (!this.data) this._load();
+      if (!this.data.memory || !this.data.memory.facts) return null;
+      var f = this.data.memory.facts.find(function(f) { return f.key === k; });
+      return f ? f.value : null;
+    },
+    learn: function(t, c) {
+      if (!this.data) this._load();
+      if (!this.data.memory) this.data.memory = { facts: [], learned: [], preferences: {} };
+      this.data.memory.learned.push({ topic: t, content: c, ts: Date.now() });
+      if (this.data.memory.learned.length > 1000) this.data.memory.learned = this.data.memory.learned.slice(-1000);
+      this._save();
+      return true;
+    }
+  };
+  storage._load();
+
+  // ---------- State ----------
+  var state = {
+    chats: [],
+    currentId: null,
+    settings: {
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      apiKey: '', model: 'gpt-4o-mini',
+      corsProxy: 'https://api.allorigins.win/raw?url='
+    },
+    pendingAttachments: [],
+    isSending: false
+  };
+
+  var messagesEl, inputEl, sendBtn, chatListEl, attachBtn, fileInput;
+
+  function saveState() {
+    try {
+      storage.set('chats', state.chats);
+      storage.set('currentId', state.currentId || '');
+      storage.set('settings', state.settings);
+    } catch(e) {}
+  }
+  function loadState() {
+    try {
+      var sc = storage.get('chats');
+      if (Array.isArray(sc)) state.chats = sc;
+      state.currentId = storage.get('currentId') || null;
+      var ss = storage.get('settings');
+      if (ss && typeof ss === 'object') {
+        for (var k in ss) if (ss.hasOwnProperty(k)) state.settings[k] = ss[k];
+      }
+    } catch(e) {}
+  }
+  function currentChat() { return state.chats.find(function(c) { return c.id === state.currentId; }); }
+  function createNewChat() {
+    var chat = { id: uid(), title: 'New chat', messages: [], createdAt: Date.now() };
+    state.chats.unshift(chat);
+    state.currentId = chat.id;
+    saveState();
+    return chat;
+  }
+
+  // ---------- Markdown ----------
+  function renderMarkdown(text) {
+    var codeBlocks = [];
+    var html = String(text || '');
+    html = html.replace(/```([^\n]*)\n?([\s\S]*?)```/g, function(_, lang, code) {
+      var idx = codeBlocks.length; codeBlocks.push(code);
+      return '\u0001CB' + idx + '\u0001';
+    });
+    html = html.replace(/[&<>"']/g, function(c) {
+      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+    });
+    html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+    html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+    html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    html = html.replace(/^(?:- |\* )(.+)$/gm, '<li>$1</li>');
+    html = html.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>');
+    html = html.replace(/\n/g, '<br>');
+    html = html.replace(/\u0001CB(\d+)\u0001/g, function(_, idx) {
+      var code = codeBlocks[parseInt(idx, 10)];
+      var escaped = code.replace(/[&<>"']/g, function(c) {
+        return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+      });
+      return '<pre><code>' + escaped + '</code></pre>';
+    });
+    return html;
+  }
+
+  function parseFileMarkers(text) {
+    var files = [];
+    if (!text) return files;
+    var regex = /\[FILE:([^\]\n]+)\]\n?([\s\S]*?)\n?\[\/FILE\]/g;
+    var m;
+    while ((m = regex.exec(text)) !== null) files.push({ name: m[1].trim(), content: m[2] });
+    return files;
+  }
+  function stripFileMarkers(text) {
+    if (!text) return '';
+    return text.replace(/\[FILE:[^\]\n]+\]\n?[\s\S]*?\n?\[\/FILE\]/g, '').trim();
+  }
+  function downloadFile(name, content) {
+    try {
+      var blob = new Blob([content], { type: 'application/octet-stream' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+    } catch(e) { showError('Download failed: ' + e.message); }
+  }
+
+  // ---------- Rendering ----------
+  function renderChatList() {
+    if (!chatListEl) chatListEl = $('chatList');
+    if (!chatListEl) return;
+    chatListEl.innerHTML = '';
+    state.chats.forEach(function(chat) {
+      var el = document.createElement('div');
+      el.className = 'chat-item' + (chat.id === state.currentId ? ' active' : '');
+      var ts = document.createElement('span');
+      ts.className = 'chat-title'; ts.textContent = chat.title;
+      var del = document.createElement('button');
+      del.className = 'delete-btn'; del.title = 'Delete'; del.textContent = '×';
+      el.appendChild(ts); el.appendChild(del);
+      el.addEventListener('click', function() {
+        state.currentId = chat.id; saveState();
+        renderChatList(); renderMessages();
+        if (isMobile()) closeSidebar();
+      });
+      del.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (!confirm('Delete this chat?')) return;
+        state.chats = state.chats.filter(function(c) { return c.id !== chat.id; });
+        if (!state.chats.length) createNewChat();
+        if (state.currentId === chat.id) state.currentId = state.chats[0].id;
+        saveState(); renderChatList(); renderMessages();
+      });
+      chatListEl.appendChild(el);
+    });
+  }
+
+  function renderResearchPanel(research) {
+    if (!research) return '';
+    var html = '<div class="research-panel"><div class="research-header">🔍 Research</div>';
+    if (research.status) html += '<div class="research-status">' + escapeHtml(research.status) + '</div>';
+    if (research.sources && research.sources.length) {
+      html += '<div class="research-sources">';
+      research.sources.forEach(function(s) {
+        var status = s.status || 'done';
+        var icon = status === 'done' ? '✅' : (status === 'fetching' ? '⏳' : (status === 'error' ? '❌' : '○'));
+        html += '<div class="research-source ' + status + '">' + icon + ' ' + escapeHtml(s.title || s.url || '') + '</div>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderMessages() {
+    if (!messagesEl) messagesEl = $('messages');
+    if (!messagesEl) return;
+    var chat = currentChat();
+    if (!chat) return;
+    messagesEl.innerHTML = '';
+    if (!chat.messages.length) {
+      messagesEl.innerHTML =
+        '<div class="empty-state"><div class="icon">💬</div><h2>A+ GPT</h2>' +
+        '<p>Research, remember, chat — sab browser me.</p>' +
+        '<div class="tips">' +
+        '<div>🌐 "research quantum computing" — Wikipedia pe research</div>' +
+        '<div>🔗 URL paste karo — fetch + analyze</div>' +
+        '<div>📎 File attach karo — modify + send back</div>' +
+        '<div>🧠 "remember my name is Raj" — yaad rakhega</div>' +
+        '<div>💬 "hello" ya "help" — basics</div>' +
+        '</div></div>';
+      return;
+    }
+    chat.messages.forEach(function(msg) {
+      var el = document.createElement('div');
+      el.className = 'msg ' + msg.role;
+      var avatarText = msg.role === 'assistant' ? 'A+' : 'U';
+      var attachmentsHtml = '';
+      if (msg.attachments && msg.attachments.length) {
+        attachmentsHtml = '<div class="attachments-preview">' +
+          msg.attachments.map(function(a) {
+            return '<div class="attachment-chip">📄 ' + escapeHtml(a.name) + '</div>';
+          }).join('') + '</div>';
+      }
+      var displayContent;
+      if (msg.role === 'assistant') displayContent = renderMarkdown(stripFileMarkers(msg.content));
+      else displayContent = escapeHtml(msg.content).replace(/\n/g, '<br>');
+      var files = msg.role === 'assistant' ? parseFileMarkers(msg.content) : [];
+      var fileButtonsHtml = '';
+      if (files.length) {
+        fileButtonsHtml = '<div class="file-downloads">' +
+          files.map(function(f, i) {
+            return '<button class="btn download-file-btn" data-file-idx="' + i + '" style="margin:4px 6px 0 0">⬇️ ' + escapeHtml(f.name) + '</button>';
+          }).join('') + '</div>';
+      }
+      var researchHtml = msg.role === 'assistant' ? renderResearchPanel(msg.research) : '';
+      el.innerHTML =
+        '<div class="avatar">' + avatarText + '</div>' +
+        '<div class="content">' + attachmentsHtml +
+        '<div>' + displayContent + '</div>' + researchHtml + fileButtonsHtml + '</div>';
+      el.querySelectorAll('.download-file-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          var idx = parseInt(btn.getAttribute('data-file-idx'), 10);
+          var f = files[idx]; if (f) downloadFile(f.name, f.content);
+        });
+      });
+      messagesEl.appendChild(el);
+    });
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function renderAttachments() {
+    document.querySelectorAll('.composer-attachments').forEach(function(el) { el.remove(); });
+    if (!state.pendingAttachments.length) return;
+    var container = document.createElement('div');
+    container.className = 'composer-attachments attachments-preview';
+    container.style.maxWidth = '800px';
+    container.style.margin = '0 auto 8px';
+    container.style.padding = '0 4px';
+    state.pendingAttachments.forEach(function(att, i) {
+      var chip = document.createElement('div');
+      chip.className = 'attachment-chip';
+      chip.innerHTML = '📄 ' + escapeHtml(att.name) + ' <button type="button" title="Remove">×</button>';
+      chip.querySelector('button').addEventListener('click', function() {
+        state.pendingAttachments.splice(i, 1); renderAttachments(); updateSendState();
+      });
+      container.appendChild(chip);
+    });
+    var composer = $('composer');
+    if (composer) composer.insertBefore(container, composer.firstChild);
+  }
+
+  function updateSendState() {
+    if (!sendBtn) sendBtn = $('sendBtn');
+    if (!inputEl) inputEl = $('input');
+    if (!sendBtn || !inputEl) return;
+    sendBtn.disabled = state.isSending || (!inputEl.value.trim() && !state.pendingAttachments.length);
+  }
+
+  function openSidebar() { var sb = $('sidebar'); if (sb) sb.classList.remove('hidden'); }
+  function closeSidebar() { var sb = $('sidebar'); if (sb) sb.classList.add('hidden'); }
+  function toggleSidebar() {
+    var sb = $('sidebar'); if (!sb) return;
+    if (sb.classList.contains('hidden')) openSidebar(); else closeSidebar();
+  }
+
+  // ---------- Files ----------
+  function readAsDataURL(file) {
+    return new Promise(function(resolve, reject) {
+      var r = new FileReader();
+      r.onload = function() { resolve(r.result); };
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+  }
+  async function handleFiles(files) {
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      if (file.size > 5 * 1024 * 1024) { alert('File "' + file.name + '" is too large (max 5MB).'); continue; }
+      var isText = file.type.indexOf('text/') === 0 ||
+        /\.(txt|md|json|csv|xml|html|css|js|py|java|c|cpp|jsx|ts|tsx|yaml|yml|log|sh|php|rb|go|rs)$/i.test(file.name);
+      var att = { name: file.name, type: file.type || 'application/octet-stream', size: file.size, isText: isText };
+      try {
+        if (isText) att.content = await file.text();
+        else att.dataUrl = await readAsDataURL(file);
+      } catch(e) {}
+      state.pendingAttachments.push(att);
+    }
+    renderAttachments(); updateSendState();
+  }
+
+  // ---------- Web fetch ----------
+  async function fetchUrl(url) {
+    var proxy = state.settings.corsProxy || 'https://api.allorigins.win/raw?url=';
+    try {
+      var resp = await fetch(proxy + encodeURIComponent(url));
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      var html = await resp.text();
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(html, 'text/html');
+      doc.querySelectorAll('script, style, nav, header, footer, aside, noscript').forEach(function(el) { el.remove(); });
+      var text = doc.body ? (doc.body.innerText || doc.body.textContent || '') : html;
+      text = text.replace(/\s+/g, ' ').trim();
+      return text.slice(0, 8000);
+    } catch (e) { return 'Error fetching URL: ' + e.message; }
+  }
+
+  // ---------- Wikipedia research ----------
+  async function searchWikipedia(query) {
+    try {
+      var url = 'https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' +
+        encodeURIComponent(query) + '&format=json&origin=*&srlimit=5';
+      var resp = await fetch(url); var data = await resp.json();
+      return (data.query && data.query.search) ? data.query.search : [];
+    } catch (e) { return []; }
+  }
+  async function fetchWikipediaExtract(title) {
+    try {
+      var url = 'https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=' +
+        encodeURIComponent(title) + '&format=json&origin=*';
+      var resp = await fetch(url); var data = await resp.json();
+      var pages = data.query && data.query.pages;
+      if (!pages) return '';
+      var page = Object.values(pages)[0];
+      return (page && page.extract) ? page.extract : '';
+    } catch (e) { return ''; }
+  }
+  function detectResearchQuery(msg) {
+    var text = (msg || '').trim(); var lower = text.toLowerCase();
+    if (/^research\s+(.+)/i.test(lower)) return lower.replace(/^research\s+/, '').trim();
+    if (/^search\s+(.+)/i.test(lower)) return lower.replace(/^search\s+/, '').trim();
+    var m1 = text.match(/^(what|who|where|when|why|how)\s+(is|are|was|were)\s+(.+?)\??$/i);
+    if (m1) return m1[3].trim();
+    var m2 = text.match(/^(explain|tell me about)\s+(.+?)\??$/i);
+    if (m2) return m2[2].trim();
+    return null;
+  }
+
+  // ---------- Responders ----------
+  async function localResponder(userMessage, attachments, urlContent, research) {
+    var text = (userMessage || '').toLowerCase().trim();
+    var memMatch = userMessage.match(/^(?:remember|note|learn)\s+(?:that\s+)?(.+)/i);
+    if (memMatch) {
+      var fact = memMatch[1].trim();
+      var isMatch = fact.match(/^(.+?)\s+is\s+(.+)$/i);
+      if (isMatch) {
+        var key = isMatch[1].trim().toLowerCase(); var val = isMatch[2].trim();
+        storage.rememberFact(key, val);
+        return '✅ Got it! I\'ll remember that **' + key + '** is **' + val + '**.';
+      }
+      storage.learn('fact', fact);
+      return '✅ Noted: "' + fact + '". I\'ll remember this.';
+    }
+    if (/^(what.{0,10}my|what.{0,10}the) (.+?)\??$/i.test(userMessage)) {
+      var qm = userMessage.match(/^(?:what.{0,10}my|what.{0,10}the)\s+(.+?)\??$/i);
+      if (qm) {
+        var qkey = qm[1].trim().toLowerCase();
+        var qval = storage.recallFact(qkey);
+        if (qval) return 'You told me **' + qkey + '** is **' + qval + '**.';
+      }
+    }
+    if (attachments && attachments.length) {
+      var att = attachments[0];
+      if (att.isText) {
+        if (/upper/i.test(text)) return 'Here\'s your file in uppercase:\n\n[FILE:' + att.name + ']\n' + att.content.toUpperCase() + '\n[/FILE]';
+        if (/lower/i.test(text)) return 'Here\'s your file in lowercase:\n\n[FILE:' + att.name + ']\n' + att.content.toLowerCase() + '\n[/FILE]';
+        if (/reverse/i.test(text)) return 'Here\'s your reversed file:\n\n[FILE:' + att.name + ']\n' + att.content.split('').reverse().join('') + '\n[/FILE]';
+        if (/word.?count|how many words/i.test(text)) {
+          var w = att.content.split(/\s+/).filter(Boolean).length;
+          return 'The file **' + att.name + '** has **' + w + '** words.';
+        }
+        if (/char|length/i.test(text)) return 'The file **' + att.name + '** has **' + att.content.length + '** characters.';
+      }
+      return 'I received **' + att.name + '** (' + att.size + ' bytes).\n\n**Local ops:**\n- "convert to uppercase"\n- "convert to lowercase"\n- "reverse"\n- "word count"\n- "character count"\n\n*API key add karo Settings me.*';
+    }
+    if (research && research.sources && research.sources.length) {
+      var resp = 'Main ne **' + research.sources.length + ' source' + (research.sources.length > 1 ? 's' : '') + '** research kiya:\n\n';
+      research.sources.forEach(function(s, i) {
+        resp += '**' + (i + 1) + '. ' + s.title + '**\n';
+        resp += (s.content || '').slice(0, 400) + (s.content && s.content.length > 400 ? '...' : '') + '\n\n';
+      });
+      resp += '---\n*Ye Wikipedia se hai. AI summary ke liye API key add karo.*';
+      return resp;
+    }
+    if (urlContent) return 'Main ne page fetch kiya:\n\n' + urlContent.slice(0, 1500) + (urlContent.length > 1500 ? '\n\n...' : '') + '\n\n*API key add karo.*';
+    if (/^(hi|hello|hey|namaste|salam|yo|sup|good morning|good evening|good afternoon)\b/i.test(text)) {
+      var nm = storage.recallFact('name');
+      return 'Hello' + (nm ? ' ' + nm : '') + '! 👋 Main **A+ GPT** hoon.\n\n' +
+        '🌐 **Research** — "research quantum computing"\n🔗 **URL fetch** — link paste karo\n' +
+        '📎 **Files** — attach karo, modify karke wapas dunga\n🧠 **Memory** — "remember X is Y"\n' +
+        '💬 **Help** — "help" type karo';
+    }
+    if (/^(thanks|thank you|thx|dhanyawad|shukriya)\b/i.test(text)) return 'You\'re welcome! 😊 Aur kuch chahiye?';
+    if (/what.?time|current time|samay|kitne baje/i.test(text)) return 'Abhi **' + new Date().toLocaleTimeString() + '** hai.';
+    if (/what.?date|today.?date|aaj.?ki.?date/i.test(text)) return 'Aaj **' + new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + '** hai.';
+    if (/^[\d\s+\-*/().%^]+$/.test(userMessage.trim()) && /[+\-*/^%]/.test(userMessage)) {
+      try {
+        var safeExpr = userMessage.replace(/\^/g, '**');
+        var result = Function('"use strict"; return (' + safeExpr + ')')();
+        return '**' + userMessage + '** = **' + result + '**';
+      } catch (e) {}
+    }
+    if (/^(help|what can you do|capabilities|features|kya kar sakte)/i.test(text)) {
+      return '**A+ GPT — Capabilities**\n\n' +
+        '🌐 **Research** — "research quantum computing" ya URL paste karo\n' +
+        '📎 **Files** — attach karo, transform karke wapas dunga\n' +
+        '🧠 **Memory** — "remember my name is Raj"\n' +
+        '💬 **Chat** — basic conversation\n\n' +
+        '⚙️ **Settings** me API key add karo for full AI.';
+    }
+    if (/who are you|your name|what are you|kaun ho/i.test(text)) {
+      return 'Main **A+ GPT** hoon — ek AI assistant jo browser me chalta hai.';
+    }
+    if (/how are you|kaise ho|kya haal/i.test(text)) return 'Main badhiya hoon! 😊 Aap kaise ho?';
+    if (/^(i am|i'm|mera naam)\s+(.+)/i.test(userMessage)) {
+      var nameMatch = userMessage.match(/^(?:i am|i'm|mera naam)\s+(.+?)(?:\s+hai)?\.?$/i);
+      if (nameMatch) {
+        var n = nameMatch[1].trim();
+        storage.rememberFact('name', n);
+        return 'Nice to meet you, **' + n + '**! Main yaad rakhunga.';
+      }
+    }
+    if (/^call me\s+(.+)/i.test(userMessage)) {
+      var cm = userMessage.match(/^call me\s+(.+?)\.?$/i);
+      if (cm) { storage.rememberFact('name', cm[1].trim()); return 'Theek hai, main aapko **' + cm[1].trim() + '** bulaunga.'; }
+    }
+    return 'Main **local mode** me hoon (API key nahi hai).\n\n' +
+      '**Try karo:**\n- "research ' + userMessage.slice(0, 30) + '" — Wikipedia pe dhundhunga\n' +
+      '- "help" — sab capabilities\n- "remember X is Y" — yaad rakhunga\n\n' +
+      '💡 Full AI ke liye **Settings** me API key add karo.';
+  }
+
+  async function callAPI(userMessage, attachments, history, urlContent, research) {
+    var s = state.settings; var messages = [];
+    var sysPrompt = 'You are A+ GPT, a helpful AI in a single-file HTML app.\n\n' +
+      'To send a file back, use EXACT format:\n[FILE:filename.ext]\ncontent\n[/FILE]\n\n' +
+      'Be helpful, concise. Use markdown.';
+    messages.push({ role: 'system', content: sysPrompt });
+    history.forEach(function(m) {
+      if (m.role !== 'user' && m.role !== 'assistant') return;
+      var c = m.content;
+      if (m.role === 'user' && m.attachments && m.attachments.length) {
+        m.attachments.forEach(function(a) { if (a.preview) c += '\n\n[Previously attached: ' + a.name + ']\n' + a.preview; });
+      }
+      messages.push({ role: m.role, content: c });
+    });
+    var currentContent = userMessage || '';
+    if (attachments && attachments.length) {
+      currentContent += '\n\n--- Attached Files ---';
+      attachments.forEach(function(att) {
+        if (att.isText) currentContent += '\n\n[File: ' + att.name + ']\n' + att.content;
+        else currentContent += '\n\n[File: ' + att.name + '] (binary, ' + att.size + ' bytes)';
+      });
+    }
+    if (urlContent) currentContent += '\n\n--- Fetched Web Content ---\n' + urlContent + '\n--- End ---';
+    if (research && research.sources && research.sources.length) {
+      currentContent += '\n\n--- Research Sources ---';
+      research.sources.forEach(function(src) { currentContent += '\n\n[Source: ' + src.title + ']\n' + (src.content || '').slice(0, 1500); });
+      currentContent += '\n--- End Research ---';
+    }
+    messages.push({ role: 'user', content: currentContent });
+    try {
+      var resp = await fetch(s.endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + s.apiKey },
+        body: JSON.stringify({ model: s.model, messages: messages, temperature: 0.7 })
+      });
+      if (!resp.ok) {
+        var errText = await resp.text();
+        return '⚠️ API Error (' + resp.status + '): ' + errText.slice(0, 200) + '\n\n*Local fallback:*\n\n' + await localResponder(userMessage, attachments, urlContent, research);
+      }
+      var data = await resp.json();
+      var reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      return reply || '*(empty response)*';
+    } catch (e) {
+      return '⚠️ API Error: ' + e.message + '\n\n*Local fallback:*\n\n' + await localResponder(userMessage, attachments, urlContent, research);
+    }
+  }
+
+  async function getAIResponse(userMessage, attachments, history, research) {
+    var urlMatch = userMessage.match(/https?:\/\/[^\s]+/);
+    var urlContent = null;
+    if (urlMatch) {
+      var url = urlMatch[0].replace(/[.,;:!?)]+$/, '');
+      urlContent = await fetchUrl(url);
+    }
+    if (state.settings.apiKey && state.settings.endpoint) {
+      return await callAPI(userMessage, attachments, history, urlContent, research);
+    }
+    return await localResponder(userMessage, attachments, urlContent, research);
+  }
+
+  async function performResearch(query, assistantMsg, panelEl) {
+    assistantMsg.research = { query: query, sources: [], status: 'Searching Wikipedia for "' + query + '"...' };
+    updatePanel(panelEl, assistantMsg.research);
+    try {
+      var results = await searchWikipedia(query);
+      if (!results.length) {
+        assistantMsg.research.status = 'No results found for "' + query + '"';
+        updatePanel(panelEl, assistantMsg.research); return;
+      }
+      assistantMsg.research.status = 'Found ' + results.length + ' articles — fetching...';
+      updatePanel(panelEl, assistantMsg.research);
+      var toFetch = results.slice(0, 3);
+      for (var i = 0; i < toFetch.length; i++) {
+        var r = toFetch[i];
+        var src = { title: r.title, status: 'fetching', content: '' };
+        assistantMsg.research.sources.push(src);
+        updatePanel(panelEl, assistantMsg.research);
+        var extract = await fetchWikipediaExtract(r.title);
+        src.content = extract; src.status = 'done';
+        updatePanel(panelEl, assistantMsg.research);
+      }
+      assistantMsg.research.status = '✅ Researched ' + assistantMsg.research.sources.length + ' sources';
+      updatePanel(panelEl, assistantMsg.research);
+    } catch (e) {
+      assistantMsg.research.status = '❌ ' + e.message;
+      updatePanel(panelEl, assistantMsg.research);
+    }
+  }
+  function updatePanel(panelEl, research) { if (!panelEl) return; panelEl.innerHTML = renderResearchPanel(research); }
+
+  // ---------- Send ----------
+  async function sendMessage() {
+    if (state.isSending) return;
+    if (!inputEl) inputEl = $('input');
+    if (!messagesEl) messagesEl = $('messages');
+    var text = (inputEl && inputEl.value || '').trim();
+    if (!text && !state.pendingAttachments.length) return;
+    var chat = currentChat();
+    if (!chat) chat = createNewChat();
+    var savedAttachments = state.pendingAttachments.map(function(a) {
+      return { name: a.name, size: a.size, type: a.type, isText: a.isText, preview: a.isText ? a.content.slice(0, 1000) : undefined };
+    });
+    chat.messages.push({ role: 'user', content: text || '(file attached)', attachments: savedAttachments });
+    if (chat.title === 'New chat' && text) chat.title = text.slice(0, 40) + (text.length > 40 ? '…' : '');
+    var attachments = state.pendingAttachments.slice();
+    state.pendingAttachments = []; renderAttachments();
+    if (inputEl) { inputEl.value = ''; inputEl.style.height = 'auto'; }
+    state.isSending = true; updateSendState();
+    var assistantMsg = { role: 'assistant', content: '', research: null };
+    chat.messages.push(assistantMsg);
+    renderMessages(); renderChatList(); saveState();
+    var msgEls = messagesEl ? messagesEl.querySelectorAll('.msg') : [];
+    var lastMsgEl = msgEls[msgEls.length - 1];
+    var contentEl = lastMsgEl ? lastMsgEl.querySelector('.content') : null;
+    if (contentEl) {
+      var typingDiv = document.createElement('div');
+      typingDiv.className = 'typing';
+      typingDiv.innerHTML = '<span></span><span></span><span></span>';
+      contentEl.innerHTML = ''; contentEl.appendChild(typingDiv);
+    }
+    var researchQuery = detectResearchQuery(text);
+    var panelEl = null;
+    if (researchQuery && contentEl) {
+      panelEl = document.createElement('div');
+      contentEl.appendChild(panelEl);
+      await performResearch(researchQuery, assistantMsg, panelEl);
+      if (contentEl) {
+        var t2 = document.createElement('div');
+        t2.className = 'typing';
+        t2.innerHTML = '<span></span><span></span><span></span>';
+        contentEl.appendChild(t2);
+      }
+    }
+    try {
+      var history = chat.messages.slice(0, -2);
+      var response = await getAIResponse(text, attachments, history, assistantMsg.research);
+      assistantMsg.content = response;
+      try {
+        storage.bumpStat('messagesTotal');
+        if (assistantMsg.research && assistantMsg.research.sources.length) storage.bumpStat('researchCount');
+      } catch(e) {}
+    } catch (e) { assistantMsg.content = '⚠️ Error: ' + e.message; }
+    saveState(); renderMessages();
+    state.isSending = false; updateSendState();
+    if (!isMobile() && inputEl) inputEl.focus();
+  }
+
+  // ---------- Diagnostics ----------
+  function getDiagnostics() {
+    var lines = [];
+    lines.push('<b>Protocol:</b> ' + location.protocol);
+    lines.push('<b>Storage:</b> ' + storage.mode);
+    lines.push('<b>Chats:</b> ' + state.chats.length);
+    lines.push('<b>Messages:</b> ' + state.chats.reduce(function(a, c) { return a + (c.messages ? c.messages.length : 0); }, 0));
+    try {
+      var raw = localStorage.getItem(LS_KEY) || '';
+      lines.push('<b>Data size:</b> ' + Math.round(raw.length / 1024) + ' KB');
+    } catch(e) {}
+    return lines.join('<br>');
+  }
+  function setStorageBadge() {
+    var b = $('storageBadge'); if (!b) return;
+    if (storage.mode === 'saved') { b.textContent = 'saved'; b.className = 'storage-badge ok'; b.title = 'Data persists'; }
+    else if (storage.mode === 'memory') { b.textContent = 'memory'; b.className = 'storage-badge error'; b.title = 'Data will NOT persist'; }
+  }
+
+  // ---------- Event delegation ----------
+  function bindAllEvents() {
+    messagesEl = $('messages');
+    inputEl = $('input');
+    sendBtn = $('sendBtn');
+    chatListEl = $('chatList');
+    attachBtn = $('attachBtn');
+    fileInput = $('fileInput');
+
+    document.addEventListener('click', function(e) {
+      var t = e.target;
+      while (t && t !== document.body) {
+        var id = t.id;
+        if (id === 'sendBtn') { e.preventDefault(); sendMessage(); return; }
+        if (id === 'toggleSidebar') { e.preventDefault(); toggleSidebar(); return; }
+        if (id === 'closeSidebar') { e.preventDefault(); closeSidebar(); return; }
+        if (id === 'newChatBtn') {
+          e.preventDefault();
+          createNewChat(); renderChatList(); renderMessages();
+          if (isMobile()) closeSidebar();
+          if (!isMobile() && inputEl) inputEl.focus();
+          return;
+        }
+        if (id === 'attachBtn') { e.preventDefault(); if (fileInput) fileInput.click(); return; }
+        if (id === 'settingsBtn') {
+          e.preventDefault();
+          if ($('apiEndpoint')) $('apiEndpoint').value = state.settings.endpoint;
+          if ($('apiKey')) $('apiKey').value = state.settings.apiKey;
+          if ($('apiModel')) $('apiModel').value = state.settings.model;
+          if ($('corsProxy')) $('corsProxy').value = state.settings.corsProxy;
+          if ($('diagInfo')) $('diagInfo').innerHTML = getDiagnostics();
+          if ($('settingsModal')) $('settingsModal').classList.add('show');
+          if (isMobile()) closeSidebar();
+          return;
+        }
+        if (id === 'saveSettingsBtn') {
+          e.preventDefault();
+          if ($('apiEndpoint')) state.settings.endpoint = $('apiEndpoint').value.trim();
+          if ($('apiKey')) state.settings.apiKey = $('apiKey').value.trim();
+          if ($('apiModel')) state.settings.model = $('apiModel').value.trim();
+          if ($('corsProxy')) state.settings.corsProxy = $('corsProxy').value.trim();
+          saveState();
+          if ($('settingsModal')) $('settingsModal').classList.remove('show');
+          return;
+        }
+        if (id === 'exportBtn') {
+          e.preventDefault();
+          var chat = currentChat();
+          if (!chat || !chat.messages.length) { alert('No messages to export.'); return; }
+          var text = chat.messages.map(function(m) { return '[' + m.role.toUpperCase() + ']\n' + m.content + '\n'; }).join('\n---\n\n');
+          downloadFile('aplusgpt-chat-' + chat.id + '.txt', text);
+          if (isMobile()) closeSidebar();
+          return;
+        }
+        if (id === 'sourceBtn') {
+          e.preventDefault();
+          if ($('sourceEditor')) $('sourceEditor').value = document.documentElement.outerHTML;
+          if ($('sourceModal')) $('sourceModal').classList.add('show');
+          if (isMobile()) closeSidebar();
+          return;
+        }
+        if (id === 'applySourceBtn') {
+          e.preventDefault();
+          var newSource = $('sourceEditor') ? $('sourceEditor').value : '';
+          if (!newSource || newSource.length < 100) { if (!confirm('Source looks empty. Continue?')) return; }
+          try {
+            localStorage.setItem(SELF_KEY, newSource);
+            sessionStorage.setItem('aplusgpt_applying', '1');
+            document.open(); document.write(newSource); document.close();
+          } catch (err) { alert('Apply failed: ' + err.message); }
+          return;
+        }
+        if (id === 'downloadSourceBtn') {
+          e.preventDefault();
+          if ($('sourceEditor')) downloadFile('aplus-gpt.html', $('sourceEditor').value);
+          return;
+        }
+        if (id === 'resetSourceBtn') {
+          e.preventDefault();
+          if (!confirm('Reset to original source?')) return;
+          try { localStorage.removeItem(SELF_KEY); } catch(err) {}
+          location.reload();
+          return;
+        }
+        if (id === 'sidebar-backdrop') {
+          closeSidebar();
+          return;
+        }
+        if (t.getAttribute && t.getAttribute('data-close-modal')) {
+          e.preventDefault();
+          var mid = t.getAttribute('data-close-modal');
+          if ($(mid)) $(mid).classList.remove('show');
+          return;
+        }
+        if (t.classList && t.classList.contains('modal-overlay') && t.classList.contains('show')) {
+          t.classList.remove('show');
+          return;
+        }
+        t = t.parentElement;
+      }
+    }, true);
+
+    if (inputEl) {
+      inputEl.addEventListener('input', function() {
+        inputEl.style.height = 'auto';
+        inputEl.style.height = Math.min(inputEl.scrollHeight, 200) + 'px';
+        updateSendState();
+      });
+      inputEl.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' && !e.shiftKey && !isMobile()) { e.preventDefault(); sendMessage(); }
+      });
+    }
+    if (fileInput) {
+      fileInput.addEventListener('change', async function(e) {
+        await handleFiles(Array.from(e.target.files)); fileInput.value = '';
+      });
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.modal-overlay.show').forEach(function(m) { m.classList.remove('show'); });
+      }
+    });
+  }
+
+  // ---------- Boot ----------
+  function boot() {
+    try {
+      bindAllEvents();
+      loadState();
+      if (!state.chats.length) createNewChat();
+      if (!state.currentId || !state.chats.find(function(c) { return c.id === state.currentId; })) {
+        state.currentId = state.chats[0].id;
+      }
+      setStorageBadge();
+      renderChatList();
+      renderMessages();
+      saveState();
+      if (!isMobile() && inputEl) inputEl.focus();
+      console.log('[A+ GPT] Booted. Storage:', storage.mode);
+    } catch(e) {
+      showError('Boot error: ' + e.message);
+      console.error('[A+ GPT BOOT]', e);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+
+  window.addEventListener('error', function(e) {
+    showError('JS Error: ' + (e.message || 'unknown'));
+  });
+
+})();
+</script>
+</body>
+</html>
