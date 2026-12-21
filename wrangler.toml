@@ -1,0 +1,15 @@
+name = "aplus-gpt-api"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[ai]
+binding = "AI"
+
+# Optional: create a D1 database, then uncomment and fill database_name/database_id.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "aplus-gpt-knowledge"
+# database_id = "PASTE_DATABASE_ID_HERE"
+
+[vars]
+AI_MODEL = "@cf/google/gemma-4-26b-a4b-it-external"
