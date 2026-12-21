@@ -1,6 +1,6 @@
 
 /**
- * A+ GPT AGENT ENGINE v1.3.2
+ * A+ GPT AGENT ENGINE v1.3.3
  * Cloudflare Workers AI + D1
  *
  * Required bindings:
@@ -12,7 +12,7 @@
  * SESSION_SECRET
  */
 
-const VERSION = "1.3.2";
+const VERSION = "1.3.3";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -629,7 +629,10 @@ function decodeKnowledgeRow(row) {
 
 async function searchKnowledge(env, query, clientKnowledge = []) {
   const local = Array.isArray(clientKnowledge)
-    ? clientKnowledge.slice(0, 5)
+    ? clientKnowledge.slice(0, 5).map(item => ({
+        ...item,
+        retrievalSource: "browser"
+      }))
     : [];
 
   if (!env.DB) return local;
@@ -681,7 +684,10 @@ async function searchKnowledge(env, query, clientKnowledge = []) {
      LIMIT 10`
   ).bind(OWNER_ID, ...binds).all();
 
-  const saved = (result.results || []).map(decodeKnowledgeRow);
+  const saved = (result.results || []).map(row => ({
+    ...decodeKnowledgeRow(row),
+    retrievalSource: "d1"
+  }));
 
   return [...saved, ...local].slice(0, 10);
 }
@@ -985,7 +991,17 @@ async function handleTask(req, env, body) {
     body.knowledge || []
   );
 
+  const d1Knowledge = knowledge.filter(
+    item => item.retrievalSource === "d1"
+  );
+  const browserKnowledge = knowledge.filter(
+    item => item.retrievalSource === "browser"
+  );
+
   const context = knowledge.map(item =>
+    `RETRIEVAL SOURCE: ${item.retrievalSource === "d1"
+      ? "D1 PERSISTENT DATABASE"
+      : "BROWSER LOCAL KNOWLEDGE"}\n` +
     `KNOWLEDGE ID: ${item.id || "ID unavailable"}\n` +
     `TITLE: ${item.title}\n` +
     `SOURCE: ${item.sourceUrl || "saved knowledge"}\n` +
@@ -1032,9 +1048,15 @@ BEHAVIOR RULES:
 - When saved knowledge is supplied, use it as retrieved reference material.
 - Never claim a knowledge note was retrieved unless it appears in the supplied SAVED KNOWLEDGE context.
 - When asked for a knowledge ID, return the actual KNOWLEDGE ID from the supplied context.
-- Clearly distinguish saved knowledge from general model knowledge.
+- Clearly distinguish D1 persistent database knowledge, browser local knowledge, and your own general model knowledge.
+- Do not label general model knowledge as D1 knowledge.
+- If D1 knowledge is relevant, include a heading "D1 से मिली जानकारी" and state the exact matching note title and ID when available.
+- If browser-local knowledge is used, identify it under "Browser localStorage से मिली जानकारी"; never call it D1.
+- Put explanations or additions based on your general model knowledge under "AI की सामान्य जानकारी / व्याख्या".
+- If no relevant D1 note was supplied, say "इस सवाल के लिए D1 में कोई matching note नहीं मिला" when the user asks about saved knowledge. Do not imply that D1 was searched successfully if the database search failed.
+- Do not force these headings for simple greetings or unrelated casual replies. For ordinary answers, add a short source note only when retrieved knowledge materially contributed.
 
-SAVED KNOWLEDGE:
+SAVED KNOWLEDGE WITH SOURCE LABELS:
 ${context || "(No matching saved knowledge was found.)"}
 `;
 
@@ -1050,7 +1072,19 @@ ${context || "(No matching saved knowledge was found.)"}
       type: "assistant_task",
       status: "answered"
     },
-    knowledgeUsed: knowledge.length
+    knowledgeUsed: knowledge.length,
+    knowledgeSources: knowledge.map(item => ({
+      id: item.id || null,
+      title: item.title || "Untitled",
+      source: item.retrievalSource === "d1"
+        ? "D1 persistent database"
+        : "Browser localStorage"
+    })),
+    knowledgeRetrieval: {
+      d1Matches: d1Knowledge.length,
+      browserMatches: browserKnowledge.length,
+      d1Connected: !!env.DB
+    }
   });
 }
 
