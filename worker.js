@@ -1,4 +1,4 @@
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -141,96 +141,25 @@ function safeUrl(raw) {
 }
 
 /* ================================
-   SMART CODE SANITIZER & POST-PROCESSOR
+   SAFE CODE CLEANER (Markdown Strip Only)
 ================================ */
 
-function sanitizeCodeBlock(code) {
-  if (!code) return code;
+function stripCodeArtifacts(code) {
+  if (!code) return "";
   let fixed = String(code);
-
-  // 1. Remove markdown artifacts / labels inside code
+  // Remove invisible chars
+  fixed = fixed.replace(/[\u200B-\u200D\uFEFF]/g, "");
+  // Remove markdown fences on their own lines
   fixed = fixed.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
+  // Remove [java] / [python] style labels
   fixed = fixed.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
-
-  // 2. Fix broken comment starts like "/" or " * " at top of file
-  fixed = fixed.replace(/^\s*\/\s*\n/gm, "/*\n");
-  fixed = fixed.replace(/^\s*\*\s+/gm, " * ");
-
-  // 3. Remove garbage '*' between Type keyword and variable/class name
-  const typeKeywords = "public|private|protected|static|final|abstract|class|interface|enum|int|double|float|long|boolean|char|byte|short|void|String|var|Object";
-  fixed = fixed.replace(new RegExp(`(\\b(?:${typeKeywords}))\\s+\\*\\s+(?=[A-Za-z_])`, "g"), "$1 ");
-
-  // 4. Remove garbage '*' after import/package
-  fixed = fixed.replace(/\b(import|package)\s+\*\s+/g, "$1 ");
-
-  // 5. Remove garbage '*' after array brackets or generic brackets
-  fixed = fixed.replace(/(\]|>)\s+\*\s+(?=[A-Za-z_])/g, "$1 ");
-
-  // 6. Remove garbage '*' in "String[]  args" style if any
-  fixed = fixed.replace(/\b(String\s*\[\s*\])\s*\*\s*/g, "$1 ");
-
-  // 7. Insert missing '*' between number and Math.*
-  fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+Math\./g, "$1 * Math.");
-
-  // 8. Insert missing '*' between number and variable/identifier (multi-pass)
-  // Protect method declarations / keywords from getting '*'
-  const protectWords = new Set([
-    "return","if","else","for","while","do","new","public","private","protected","static","final",
-    "abstract","class","interface","enum","extends","implements","package","import","try","catch",
-    "finally","throw","throws","switch","case","default","break","continue","int","double","float",
-    "long","boolean","char","byte","short","void","String","System","Math","true","false","null",
-    "this","super","instanceof","synchronized","volatile","transient","native","strictfp","assert"
-  ]);
-
-  // Fix number followed by identifier
-  fixed = fixed.replace(/(\b\d+(?:\.\d+)?)\s+(?=[A-Za-z_][A-Za-z0-9_]*\b)/g, (m, num, offset, str) => {
-    const rest = str.slice(offset + m.length);
-    const nextWord = (rest.match(/^[A-Za-z_]\w*/) || [""])[0];
-    if (protectWords.has(nextWord)) return m;
-    return num + " * ";
-  });
-
-  // Fix identifier followed by identifier (e.g., "x x", "h00 h11", "dfdx h11")
-  // Careful: don't touch "public static", "int maxIter", "String args", etc.
-  const kwRegex = Array.from(protectWords).join("|");
-  let prev;
-  let passes = 0;
-  do {
-    prev = fixed;
-    fixed = fixed.replace(
-      new RegExp(`\\b([A-Za-z_]\\w*)\\s+(?=[A-Za-z_]\\w*\\b)(?!(?:${kwRegex})\\b)`, "g"),
-      (m, w1, offset, str) => {
-        const rest = str.slice(offset + m.length);
-        const nextWord = (rest.match(/^[A-Za-z_]\w*/) || [""])[0];
-        if (protectWords.has(w1) || protectWords.has(nextWord)) return m;
-        return w1 + " * ";
-      }
-    );
-    passes++;
-  } while (fixed !== prev && passes < 4);
-
-  // 9. Fix array access adjacency: "] [" or "] identifier"
-  fixed = fixed.replace(/(\])\s+(?=[A-Za-z_]\w*|\[)/g, "$1 * ");
-
-  // 10. Fix ") identifier" / ") number" / ") ("
-  fixed = fixed.replace(/(\))\s+(?=[A-Za-z0-9_(])/g, "$1 * ");
-
-  // 11. Clean up any double operators like "* *" or "+ *"
-  fixed = fixed.replace(/\*\s*\*/g, "*");
-  fixed = fixed.replace(/([+\-/])\s*\*/g, "$1 ");
-
-  // 12. Remove accidental `*` right before semicolon or closing paren
-  fixed = fixed.replace(/\*\s*;/g, ";");
-  fixed = fixed.replace(/\*\s*\)/g, ")");
-
-  return fixed;
+  return fixed.trim();
 }
 
-function fixCodeMultiplication(text) {
+function fixCodeInReply(text) {
   if (!text) return text;
   return text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
-    const fixed = sanitizeCodeBlock(code);
-    return "```" + lang + "\n" + fixed + "```";
+    return "```" + lang + "\n" + stripCodeArtifacts(code) + "\n```";
   });
 }
 
@@ -285,11 +214,11 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
       { role: "user", content: "Your previous response was cut off due to length. Continue EXACTLY from where you stopped. Do not repeat anything. No preamble, just continue the code or explanation." }
     ];
   }
-  return fixCodeMultiplication(fullText);
+  return fixCodeInReply(fullText);
 }
 
 /* ================================
-   CODE EXECUTION — 3 LEVEL FALLBACK (PISTON -> WANDBOX -> JUDGE0)
+   CODE EXECUTION: PISTON -> WANDBOX -> JUDGE0
 ================================ */
 
 async function executeCodePiston(language, code) {
@@ -313,7 +242,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.5.0"
+        "User-Agent": "APlusGPT-Worker/1.6.0"
       },
       body: JSON.stringify({
         language: target.language,
@@ -322,9 +251,7 @@ async function executeCodePiston(language, code) {
       })
     });
 
-    if (!resp.ok) {
-      return await executeCodeWandbox(language, code);
-    }
+    if (!resp.ok) return await executeCodeWandbox(language, code);
 
     const data = await resp.json();
     const out = {
@@ -350,13 +277,12 @@ async function executeCodeWandbox(language, code) {
   let finalCode = String(code || "");
 
   if (lang === "java") {
-    // Wandbox expects prog.java. Remove 'public' from class declaration.
     finalCode = finalCode.replace(/\bpublic\s+class\s+([A-Za-z_]\w*)/g, "class $1");
   }
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.5.0" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.6.0" }
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -384,7 +310,7 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.5.0"
+        "User-Agent": "APlusGPT-Worker/1.6.0"
       },
       body: JSON.stringify({
         compiler: picked.name,
@@ -394,15 +320,12 @@ async function executeCodeWandbox(language, code) {
       })
     });
 
-    if (!resp.ok) {
-      return await executeCodeJudge0(language, code);
-    }
+    if (!resp.ok) return await executeCodeJudge0(language, code);
 
     const data = await resp.json();
     const statusNum = Number(data.status || 0);
-
-    // If Wandbox OCI runtime failure or unknown error, fallback to Judge0
     const stderr = data.program_error || data.compiler_error || data.compiler_message || "";
+
     if (/Resource temporarily unavailable|OCI runtime|crun/i.test(stderr)) {
       return await executeCodeJudge0(language, code);
     }
@@ -476,7 +399,7 @@ async function executeCodeJudge0(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.5.0", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: { "user-agent": "APlusGPT-Agent/1.6.0", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
@@ -494,7 +417,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.5.0", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.6.0", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -762,32 +685,22 @@ function detectIntent(message) {
 
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.5.0), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.6.0), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
-1. UNIVERSAL VERIFICATION: Never assume correctness. Double-check calculations, edge cases, compilation syntax. If not executed, state [UNVERIFIED].
-2. ZERO-TRUNCATION: Complete deliverables only. Split into Part 1/N, Part 2/N if long. Never skip required code with "...".
-3. EDGE-CASE SANITIZATION: Handle zero, negative, overflow, NaN/Infinity, invalid inputs explicitly.
-4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python:
-   - EVERY multiplication MUST use explicit "*" (e.g., 4.0 * x * x * x, 12.0 * x * x, h00 * h11).
-   - NEVER write implicit multiplication like "4.0 x x x" or "h00 h11".
-   - NEVER put "*" before variable names or type keywords (Java has no pointers). Write "double x", NOT "double * x". Write "public class Foo", NOT "public class * Foo". Write "int maxIter", NOT "int * maxIter".
-   - NEVER put "*" after "import", "package", or array brackets.
-5. GROUNDED HONESTY: Never fake success, execution, precision, or sources. Distinguish D1 knowledge (with exact ID) vs browser local vs model knowledge.
-
-MANDATORY 4-STEP PIPELINE:
-1. PLAN: Decompose task and list requirements.
-2. SOLVE: Work step-by-step with explicit, compile-ready code/math.
-3. SELF-AUDIT: Mentally compile the code. Verify explicit "*", balanced braces, no garbage "*", all edge cases handled, no truncation.
-4. DELIVER: Complete final output, or declare "INCOMPLETE — Reason: ...".
+1. UNIVERSAL VERIFICATION: Double-check all calculations and code syntax.
+2. ZERO-TRUNCATION: Give complete deliverables.
+3. EDGE-CASE SANITIZATION: Handle NaN, Infinity, and invalid inputs.
+4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python, EVERY multiplication must use explicit "*". NEVER write "4.0 x x x". Write "4.0 * x * x * x". NEVER put "*" before variable names or type keywords.
+5. GROUNDED HONESTY: Never fake execution or sources.
 
 COMMANDS:
-- /research <topic>: Wikipedia research with sources
-- /learn <url or topic>: Read & prepare study notes
-- /analyze: Analyze attached text file
-- /execute <lang> <code>: Real execution via Piston/Wandbox/Judge0
+- /research <topic>: Wikipedia research
+- /learn <url or topic>: Study notes
+- /analyze: Analyze attached file
+- /execute <lang> <code>: Real execution (Piston/Wandbox/Judge0)
 
-RETRIEVED KNOWLEDGE CONTEXT:
+RETRIEVED KNOWLEDGE:
 ${context || "(No matching saved knowledge was found.)"}
 `;
 }
@@ -823,20 +736,10 @@ async function handleTask(req, env, body) {
     let lang = body.language || "js";
     let rawCode = body.code || intent.raw;
 
-    // Extract language prefix if present in raw command
     const match = intent.raw.match(/^(js|javascript|py|python|java|c|cpp|c\+\+)\s+([\s\S]+)$/i);
-    if (match) {
-      lang = match[1];
-      rawCode = match[2];
-    }
+    if (match) { lang = match[1]; rawCode = match[2]; }
 
-    // Strip markdown fences / labels if user pasted them
-    rawCode = rawCode.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
-    rawCode = rawCode.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
-
-    // Sanitize code
-    const cleanCode = sanitizeCodeBlock(rawCode).trim();
-
+    const cleanCode = stripCodeArtifacts(rawCode);
     if (!cleanCode) return json({ error: "Code is required." }, 400);
 
     const exec = await executeCodePiston(lang, cleanCode);
@@ -919,7 +822,7 @@ async function route(req, env) {
         { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
-        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston -> Wandbox -> Judge0 3-level fallback" },
+        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
     });
@@ -946,10 +849,7 @@ async function route(req, env) {
 
     if (path.endsWith("/execute")) {
       const lang = body.language || "js";
-      let code = body.code || "";
-      code = code.replace(/^\s*```[a-zA-Z0-9_+-]*\s*$/gm, "");
-      code = code.replace(/^\s*\[(java|python|py|js|javascript|c|cpp|c\+\+)\]\s*/gim, "");
-      code = sanitizeCodeBlock(code).trim();
+      const code = stripCodeArtifacts(body.code || "");
       if (!code) return json({ error: "Code is required." }, 400);
       const exec = await executeCodePiston(lang, code);
       return json({ execution: exec });
