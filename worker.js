@@ -1,4 +1,4 @@
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -140,10 +140,6 @@ function safeUrl(raw) {
   return u;
 }
 
-/* ================================
-   CODE EXTRACTION + AUTO-EXECUTE HELPERS
-================================ */
-
 function extractCodeBlocks(text) {
   const blocks = [];
   if (!text) return blocks;
@@ -253,7 +249,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.7.0"
+        "User-Agent": "APlusGPT-Worker/1.8.0"
       },
       body: JSON.stringify({
         language: target.language,
@@ -293,7 +289,7 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.7.0" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.8.0" }
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -321,7 +317,7 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.7.0"
+        "User-Agent": "APlusGPT-Worker/1.8.0"
       },
       body: JSON.stringify({
         compiler: picked.name,
@@ -410,7 +406,7 @@ async function executeCodeJudge0(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.7.0", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: { "user-agent": "APlusGPT-Agent/1.8.0", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
@@ -428,7 +424,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.7.0", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.8.0", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -514,7 +510,7 @@ async function research(env, query) {
 }
 
 /* ================================
-   CHAT HISTORY HELPERS
+   CHAT HISTORY & D1 STORAGE
 ================================ */
 
 function normalizeHistory(history, currentMessage) {
@@ -528,10 +524,6 @@ function normalizeHistory(history, currentMessage) {
   }
   return safe;
 }
-
-/* ================================
-   D1 KNOWLEDGE STORAGE
-================================ */
 
 function decodeKnowledgeRow(row) {
   let stored = {};
@@ -670,7 +662,7 @@ async function learnFromTopic(env, topic, mode) {
 }
 
 /* ================================
-   INTENT DETECTION
+   INTENT DETECTION & PROMPT
 ================================ */
 
 function detectIntent(message) {
@@ -690,13 +682,9 @@ function detectIntent(message) {
   return { type: "chat" };
 }
 
-/* ================================
-   SYSTEM PROMPT
-================================ */
-
 function buildSystemPrompt(context) {
   return `
-You are A+ GPT (v1.7.0), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.8.0), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
 1. UNIVERSAL VERIFICATION: Double-check all calculations and code syntax.
@@ -705,19 +693,11 @@ You are A+ GPT (v1.7.0), a high-reliability, universal problem-solving AI assist
 4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python, EVERY multiplication must use explicit "*". NEVER write "4.0 x x x". Write "4.0 * x * x * x". NEVER put "*" before variable names or type keywords.
 5. GROUNDED HONESTY: Never fake execution or sources. If you cannot run code, state NOT EXECUTED.
 
-COMMANDS:
-- /research <topic>: Wikipedia research
-- /learn <url or topic>: Study notes
-- /analyze: Analyze attached file
-- /execute <lang> <code>: Real execution (Piston/Wandbox/Judge0)
-
-AUTO-EXECUTE BEHAVIOR:
-When user says "execute/run/test this code", the system may automatically run your code
-and send you the ACTUAL output. When that happens:
-- Use ONLY the actual output provided
-- Report exit code, stdout, stderr accurately
-- If error occurred, explain exact error and provide fix
-- NEVER invent or simulate output
+COMMANDS & AUTO-EXECUTE PROTOCOL:
+- Whenever you write runnable code, wrap it in \`\`\`java (or python/js) triple backticks.
+- IMMEDIATELY after the code block, add this exact marker: EXECUTE_NOW
+- The system will auto-detect EXECUTE_NOW, run the code, and send you actual output.
+- When you receive actual output, verify it honestly — never fabricate.
 
 RETRIEVED KNOWLEDGE:
 ${context || "(No matching saved knowledge was found.)"}
@@ -725,7 +705,7 @@ ${context || "(No matching saved knowledge was found.)"}
 }
 
 /* ================================
-   TASK HANDLER (WITH AUTO-EXECUTE)
+   TASK HANDLER (WITH AUTO-EXECUTE + SUGGESTIONS)
 ================================ */
 
 async function handleTask(req, env, body) {
@@ -800,12 +780,14 @@ async function handleTask(req, env, body) {
     { role: "user", content: message }
   ], 1800, temp);
 
-  // ============ AUTO-EXECUTE LOGIC (NEW in v1.7.0) ============
+  // ============ AUTO-EXECUTE + SUGGESTIONS (v1.8.0) ============
   let executionResult = null;
   const wantsExecution = /\b(execute|run|chalao|run\s*karo|test\s*karo|compile|verify|run\s*it|chalado)\b/i.test(message);
+  const hasExecuteMarker = /EXECUTE_NOW\b/i.test(answer);
   const codeBlocks = extractCodeBlocks(answer);
+  const suggestions = [];
 
-  if (wantsExecution && codeBlocks.length > 0) {
+  if ((wantsExecution || hasExecuteMarker) && codeBlocks.length > 0) {
     const lastBlock = codeBlocks[codeBlocks.length - 1];
     const langMap = {
       "java": "java",
@@ -822,8 +804,6 @@ async function handleTask(req, env, body) {
     if (detectedLang) {
       try {
         executionResult = await executeCodePiston(detectedLang, stripCodeArtifacts(lastBlock.code));
-
-        // Send actual output back to AI for verified answer
         const verifyPrompt = `You wrote this code:\n\`\`\`${lastBlock.language}\n${lastBlock.code}\n\`\`\`\n\nThe code was executed. ACTUAL output:\n\nExit Code: ${executionResult.exitCode}\nSTDOUT:\n${executionResult.stdout || "(empty)"}\nSTDERR:\n${executionResult.stderr || "(empty)"}\nEngine: ${executionResult.engine}\n\nProvide:\n1. Execution status (SUCCESS/FAILED)\n2. Exact output verification\n3. If failed, explain error + fixed code\n4. Confirmation of what was verified\n\nBe honest — use ONLY this actual output. Never fabricate.`;
 
         answer = await runAI(env, [
@@ -843,11 +823,35 @@ async function handleTask(req, env, body) {
       }
     }
   }
-  // ============ END AUTO-EXECUTE ============
+
+  // Agar EXECUTE_NOW tha par auto-run nahi hua (e.g. bina wantsExecution ke), to button suggestion do
+  if (!executionResult && hasExecuteMarker && codeBlocks.length > 0) {
+    const lastBlock = codeBlocks[codeBlocks.length - 1];
+    suggestions.push({
+      id: "run_code_btn",
+      label: "▶️ Run Code",
+      action: "execute",
+      language: lastBlock.language || "java",
+      code: stripCodeArtifacts(lastBlock.code)
+    });
+  }
+
+  // Agar code hai par EXECUTE_NOW nahi hai, tab bhi manual run button suggestion do
+  if (!executionResult && !hasExecuteMarker && codeBlocks.length > 0) {
+    const lastBlock = codeBlocks[codeBlocks.length - 1];
+    suggestions.push({
+      id: "run_code_btn",
+      label: "▶️ Run This Code",
+      action: "execute",
+      language: lastBlock.language || "java",
+      code: stripCodeArtifacts(lastBlock.code)
+    });
+  }
 
   return json({
     answer,
     execution: executionResult,
+    suggestions,
     task: { type: "assistant_task", status: "answered" },
     knowledgeUsed: knowledge.length,
     knowledgeSources: knowledge.map(item => ({
@@ -887,7 +891,7 @@ async function route(req, env) {
         { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
-        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute" },
+        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute + suggestions" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
     });
@@ -909,9 +913,7 @@ async function route(req, env) {
 
   try {
     if (path.endsWith("/chat") || path.endsWith("/task")) return await handleTask(req, env, body);
-
     if (path.endsWith("/research")) return json(await research(env, body.query));
-
     if (path.endsWith("/execute")) {
       const lang = body.language || "js";
       const code = stripCodeArtifacts(body.code || "");
@@ -919,7 +921,6 @@ async function route(req, env) {
       const exec = await executeCodePiston(lang, code);
       return json({ execution: exec });
     }
-
     if (path.endsWith("/learn")) {
       let source;
       if (body.url) source = await readWebsite(String(body.url));
@@ -930,24 +931,19 @@ async function route(req, env) {
       }
       return json(await prepareLearning(env, source, body.mode));
     }
-
     if (path.endsWith("/knowledge/save")) {
       if (!body.entry?.id || !body.entry?.summary) return json({ error: "Knowledge entry is incomplete." }, 400);
       const entry = await saveEntry(env, body.entry);
       return json({ saved: entry.verified === true, verified: entry.verified === true, entry, persistent: !!env.DB });
     }
-
     if (path.endsWith("/knowledge/search")) {
       const entries = await searchKnowledge(env, body.query || "", []);
       return json({ persistent: !!env.DB, entries });
     }
-
     if (path.endsWith("/analyze")) {
       return await handleTask(req, env, { ...body, instruction: body.instruction || "Analyze the attached text file." });
     }
-
     return json({ error: "Unknown API route.", path }, 404);
-
   } catch (error) {
     const errorName = String(error?.name || "Error");
     const errorMessage = String(error?.message || "Unknown server error.").slice(0, 2000);
