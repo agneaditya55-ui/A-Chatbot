@@ -1,17 +1,3 @@
-
-/**
- * A+ GPT AGENT ENGINE v1.3.3
- * Cloudflare Workers AI + D1
- *
- * Required bindings:
- * AI = Workers AI
- * DB = D1 database (aplus-gpt-memory)
- *
- * Required secrets:
- * APP_PASSWORD
- * SESSION_SECRET
- */
-
 const VERSION = "1.3.3";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
@@ -342,25 +328,29 @@ async function runAI(env, messages, maxTokens = 1200) {
     };
 
     const responseDiagnostic = {
-      model,
-      topLevel: describeValue(result),
-      resultField: describeValue(result?.result),
-      responseField: describeValue(result?.response),
-      contentField: describeValue(result?.content),
-      choicesField: describeValue(result?.choices),
-      firstChoice: describeValue(result?.choices?.[0]),
-      firstMessage: describeValue(result?.choices?.[0]?.message),
-      firstMessageContent: describeValue(
-        result?.choices?.[0]?.message?.content
-      ),
-      nestedChoices: describeValue(result?.result?.choices),
-      nestedFirstMessage: describeValue(
-        result?.result?.choices?.[0]?.message
-      ),
-      nestedMessageContent: describeValue(
-        result?.result?.choices?.[0]?.message?.content
-      )
-    };
+  model,
+
+  topLevel: describeValue(result),
+  choicesField: describeValue(result?.choices),
+
+  finishReason: result?.choices?.[0]?.finish_reason,
+
+  messageRole: result?.choices?.[0]?.message?.role,
+
+  contentField: describeValue(
+    result?.choices?.[0]?.message?.content
+  ),
+
+  reasoningContentField: describeValue(
+    result?.choices?.[0]?.message?.reasoning_content
+  ),
+
+  usage: describeValue(result?.usage),
+
+  usageDetails: result?.usage
+    ? Object.keys(result.usage)
+    : []
+};
 
     console.error(
       "A+ GPT AI RESPONSE SHAPE",
