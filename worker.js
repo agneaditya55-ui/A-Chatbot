@@ -327,30 +327,35 @@ async function runAI(env, messages, maxTokens = 1200) {
       };
     };
 
-    const responseDiagnostic = {
+    
+const responseDiagnostic = {
   model,
-
   topLevel: describeValue(result),
+  resultField: describeValue(result?.result),
+  responseField: describeValue(result?.response),
+  contentField: describeValue(result?.content),
   choicesField: describeValue(result?.choices),
-
-  finishReason: result?.choices?.[0]?.finish_reason,
-
-  messageRole: result?.choices?.[0]?.message?.role,
-
-  contentField: describeValue(
+  firstChoice: describeValue(result?.choices?.[0]),
+  firstMessage: describeValue(result?.choices?.[0]?.message),
+  firstMessageContent: describeValue(
     result?.choices?.[0]?.message?.content
   ),
-
-  reasoningContentField: describeValue(
-    result?.choices?.[0]?.message?.reasoning_content
+  nestedChoices: describeValue(result?.result?.choices),
+  nestedFirstMessage: describeValue(
+    result?.result?.choices?.[0]?.message
+  ),
+  nestedMessageContent: describeValue(
+    result?.result?.choices?.[0]?.message?.content
   ),
 
-  usage: describeValue(result?.usage),
-
-  usageDetails: result?.usage
-    ? Object.keys(result.usage)
-    : []
+  // Additional diagnostics
+  finishReason: result?.choices?.[0]?.finish_reason ?? null,
+  reasoningContent: describeValue(
+    result?.choices?.[0]?.message?.reasoning_content
+  ),
+  usage: result?.usage ?? null
 };
+
 
     console.error(
       "A+ GPT AI RESPONSE SHAPE",
