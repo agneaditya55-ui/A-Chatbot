@@ -14,6 +14,17 @@ button,input,textarea,select{font:inherit}
 button{cursor:pointer;border:0;border-radius:11px;padding:10px 14px;background:var(--accent);color:#092018;font-weight:700}
 button.secondary{background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
 button:disabled{opacity:.45;cursor:not-allowed}
+#appShell{display:none}
+.auth-screen{position:fixed;inset:0;z-index:100;background:radial-gradient(ellipse at top,#263447 0%,#10131b 58%);display:flex;align-items:center;justify-content:center;padding:18px}
+.auth-card{width:min(420px,100%);background:rgba(23,28,39,.97);border:1px solid #39465a;border-radius:20px;padding:28px;box-shadow:0 24px 80px #0009}
+.auth-brand{font-size:28px;font-weight:900;letter-spacing:-1px}.auth-brand span{color:var(--accent)}
+.auth-card p{color:var(--muted);font-size:13px;margin:8px 0 22px}
+.auth-card label{display:block;color:var(--muted);font-size:12px;margin-bottom:7px}
+.auth-card input{width:100%;background:#0e131d;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:13px;outline:none}
+.auth-card input:focus{border-color:var(--accent)}
+.auth-card button{width:100%;margin-top:14px}
+.auth-error{min-height:20px;margin-top:10px;color:var(--danger);font-size:12px}
+.auth-note{font-size:11px;color:var(--muted);margin-top:14px}
 .app{height:100dvh;display:grid;grid-template-columns:280px minmax(0,1fr)}
 .sidebar{background:#0c1018;border-right:1px solid var(--line);padding:15px;display:flex;flex-direction:column;gap:12px;min-width:0;overflow:hidden;z-index:10}
 .brand{font-size:21px;font-weight:850;letter-spacing:-.5px}.brand span{color:var(--accent)}
@@ -85,7 +96,20 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </head>
 <body>
 <div class="mobile-overlay" id="mobileOverlay"></div>
-<div class="app">
+
+<div class="auth-screen" id="authScreen">
+  <form class="auth-card" id="loginForm">
+    <div class="auth-brand">A+ <span>GPT</span></div>
+    <p>Private owner access. Sign in to continue to your AI workspace.</p>
+    <label for="loginPassword">Owner password</label>
+    <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+    <button id="loginBtn" type="submit">Unlock A+ GPT</button>
+    <div class="auth-error" id="loginError" role="status" aria-live="polite"></div>
+    <div class="auth-note">Your session stays active for up to 12 hours in this browser tab.</div>
+  </form>
+</div>
+
+<div class="app" id="appShell">
 <aside class="sidebar" id="sidebar">
   <div>
     <div class="brand">A+ <span>GPT</span></div>
@@ -121,6 +145,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
       <button class="secondary" id="mobileSettings">⚙</button>
       <button class="secondary" id="renameCurrent">Rename</button>
       <button class="secondary" id="clearBtn">Clear</button>
+      <button class="secondary" id="logoutBtn" title="Log out">Log out</button>
     </div>
   </header>
 
@@ -211,6 +236,8 @@ let stats={messagesTotal:0,researchCount:0,learnCount:0,topicsLearned:0};
 let pendingLearn=null;
 let attachments=[];
 let storageReady=false;
+let authToken='';
+let authExpiresAt=0;
 
 function makeId(){
   return 'chat_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
@@ -435,18 +462,156 @@ function deleteChat(id){
   saveAll();
   render();
 }
-async function request(path,body){
+
+/* ------------------------------
+   LOGIN / SESSION MANAGEMENT
+-------------------------------- */
+
+function apiBase(){
   if(!cfg.apiUrl)throw Error('Set your Cloudflare Worker API URL in Settings first.');
-  const base=cfg.apiUrl.trim().replace(/\/+$/,'');
-  const r=await fetch(base+path,{
+  return cfg.apiUrl.trim().replace(/\/+$/,'');
+}
+
+function clearAuth(message=''){
+  authToken='';
+  authExpiresAt=0;
+
+  try{
+    sessionStorage.removeItem('aplusgpt_owner_token');
+    sessionStorage.removeItem('aplusgpt_owner_expiry');
+  }catch{}
+
+  $('appShell').style.display='none';
+  $('authScreen').style.display='flex';
+  $('loginPassword').value='';
+  $('loginError').textContent=message;
+  $('loginBtn').disabled=false;
+  $('loginBtn').textContent='Unlock A+ GPT';
+}
+
+function activateApp(){
+  $('authScreen').style.display='none';
+  $('appShell').style.display='grid';
+  $('loginError').textContent='';
+  $('prompt').focus();
+}
+
+async function validateSession(token){
+  if(!token||!cfg.apiUrl)return false;
+
+  try{
+    const r=await fetch(apiBase()+'/skills',{
+      headers:{authorization:'Bearer '+token}
+    });
+    return r.ok;
+  }catch{
+    return false;
+  }
+}
+
+async function restoreSession(){
+  try{
+    const token=sessionStorage.getItem('aplusgpt_owner_token')||'';
+    const expiry=Number(sessionStorage.getItem('aplusgpt_owner_expiry')||0);
+
+    if(!token||!expiry||Date.now()>=expiry){
+      clearAuth();
+      return;
+    }
+
+    if(await validateSession(token)){
+      authToken=token;
+      authExpiresAt=expiry;
+      activateApp();
+    }else{
+      clearAuth('Your session expired. Please log in again.');
+    }
+  }catch{
+    clearAuth();
+  }
+}
+
+$('loginForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+
+  const password=$('loginPassword').value;
+
+  if(!password){
+    $('loginError').textContent='Enter your owner password.';
+    return;
+  }
+
+  $('loginBtn').disabled=true;
+  $('loginBtn').textContent='Verifying…';
+  $('loginError').textContent='Connecting securely…';
+
+  try{
+    const response=await fetch(apiBase()+'/auth/login',{
+      method:'POST',
+      headers:{'content-type':'application/json'},
+      body:JSON.stringify({password})
+    });
+
+    const data=await response.json().catch(()=>({error:'Invalid server response.'}));
+
+    if(!response.ok||!data.token){
+      throw Error(data.error||'Login failed.');
+    }
+
+    const expiry=Date.now()+(Number(data.expiresIn)||43200)*1000;
+
+    sessionStorage.setItem('aplusgpt_owner_token',data.token);
+    sessionStorage.setItem('aplusgpt_owner_expiry',String(expiry));
+
+    if(!(await validateSession(data.token))){
+      throw Error('The server issued a session but did not accept it. Check Worker deployment.');
+    }
+
+    authToken=data.token;
+    authExpiresAt=expiry;
+    $('loginPassword').value='';
+
+    activateApp();
+    checkHealth();
+
+  }catch(error){
+    clearAuth(error.message||'Unable to sign in.');
+  }
+});
+
+$('logoutBtn').onclick=()=>clearAuth('You have been logged out.');
+
+/* All private Worker POST requests use the signed session token. */
+
+async function request(path,body){
+  if(!authToken||Date.now()>=authExpiresAt){
+    clearAuth('Your session expired. Please log in again.');
+    throw Error('Authentication required. Please log in again.');
+  }
+
+  const r=await fetch(apiBase()+path,{
     method:'POST',
-    headers:{'content-type':'application/json'},
+    headers:{
+      'content-type':'application/json',
+      'authorization':'Bearer '+authToken
+    },
     body:JSON.stringify(body)
   });
+
   const d=await r.json().catch(()=>({error:'Invalid server response'}));
-  if(!r.ok)throw Error(d.error||d.message||'HTTP '+r.status);
+
+  if(r.status===401){
+    clearAuth('Your session expired. Please log in again.');
+    throw Error(d.error||'Authentication required.');
+  }
+
+  if(!r.ok){
+    throw Error(d.error||d.message||'HTTP '+r.status);
+  }
+
   return d;
 }
+
 function intent(q){
   if(/^\/research\s+/i.test(q))return{type:'research',q:q.replace(/^\/research\s+/i,'')};
   if(/^research\s+/i.test(q))return{type:'research',q:q.replace(/^research\s+/i,'')};
@@ -508,6 +673,7 @@ async function send(){
         const hay=(k.title+' '+k.summary+' '+(k.keywords||[]).join(' ')).toLowerCase();
         return words.some(w=>hay.includes(w));
       }).slice(0,5);
+
       out=await request('/chat',{
         message:q,
         history:current.filter(m=>m.content!=='Thinking…').slice(-14).map(m=>({role:m.role,content:m.content})),
@@ -533,9 +699,11 @@ async function send(){
         }
         saveAll();
       }
+
       const answer=out.answer||out.summary||out.message||(typeof out==='string'?out:'The server returned no answer.');
       add('assistant',answer,{sources:out.sources||[],meta:out.saved?'Saved to knowledge':' '});
     }
+
   }catch(e){
     current.pop();
     add('assistant','⚠️ '+e.message+'\n\nCheck Settings → Worker API URL and confirm that your Cloudflare Worker is deployed.');
@@ -719,6 +887,7 @@ try{
   if(!saveAll())throw new Error('Could not verify shared storage.');
   render();
   checkHealth();
+  restoreSession();
 }catch(e){
   console.error(e);
   setStatus('Storage could not be initialized');
