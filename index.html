@@ -65,7 +65,7 @@ if(it.type==='learnfile'){if(!files.length)throw Error('Attach a supported text 
 else if(it.type==='learn'){out=await request('/learn',{url:it.url,mode:cfg.learnMode});}
 else if(it.type==='research'){out=await request('/research',{query:it.q});}
 else if(cfg.externalEndpoint && !cfg.apiUrl){const context=knowledge.slice(-8).map(k=>`[Saved knowledge: ${k.title}]\n${k.summary}`).join('\n\n');out={answer:await externalChat([{role:'system',content:'You are A+ GPT. Be accurate, admit uncertainty, and use saved context when relevant:\n'+context},...current.filter(m=>m.role!=='assistant'||m.content!=='Thinking…').slice(-16).map(m=>({role:m.role,content:m.content}))])};}
-else {const matches=knowledge.filter(k=>(k.title+' '+k.summary+' '+(k.keywords||[]).join(' ')).toLowerCase().includes(q.toLowerCase().split(/\s+/)[0]||'___')).slice(0,3);out=await request('/chat',{message:q,history:current.filter(m=>m.content!=='Thinking…').slice(-14).map(m=>({role:m.role,content:m.content})),knowledge:matches});}
+else {const matches=knowledge.filter(k=>(k.title+' '+k.summary+' '+(k.keywords||[]).join(' ')).toLowerCase().includes(q.toLowerCase().split(/\s+/)[0]||'___')).slice(0,3);out=await request('/chat',{message:q,history:current.filter(m=>m.content!=='Thinking…').slice(-14).map(m=>({role:m.role,content:m.content})),knowledge:matches,mode:cfg.learnMode});}
 current.pop();
 if(out.pendingApproval){pendingLearn=out;showApproval(out);add('assistant',out.message||'Content ready for approval.');}
 else{if(out.saved){knowledge.unshift(out.entry||out.saved);persist()}add('assistant',out.answer||out.summary||out.message||JSON.stringify(out),{sources:out.sources||[] ,meta:out.saved?'Saved to knowledge':' '})}
