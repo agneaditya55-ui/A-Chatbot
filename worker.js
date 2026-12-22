@@ -1,4 +1,4 @@
-const VERSION = "1.9.0";
+const VERSION = "1.9.1";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -249,7 +249,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.9.0"
+        "User-Agent": "APlusGPT-Worker/1.9.1"
       },
       body: JSON.stringify({
         language: target.language,
@@ -289,7 +289,7 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.0" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.1" }
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -317,7 +317,7 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.9.0"
+        "User-Agent": "APlusGPT-Worker/1.9.1"
       },
       body: JSON.stringify({
         compiler: picked.name,
@@ -400,15 +400,25 @@ async function executeCodeJudge0(language, code) {
 }
 
 /* ================================
-   WEBSITE READING & WIKIPEDIA
+   WEBSITE READING (v1.9.1 — Browser-like Headers)
 ================================ */
 
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.9.0", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: {
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      "accept-language": "en-US,en;q=0.9",
+      "cache-control": "no-cache",
+      "pragma": "no-cache",
+      "sec-fetch-dest": "document",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "none",
+      "upgrade-insecure-requests": "1"
+    },
     redirect: "follow",
-    signal: AbortSignal.timeout(15000)
+    signal: AbortSignal.timeout(20000)
   });
   if (!response.ok) throw new Error(`Website returned HTTP ${response.status}.`);
   const type = response.headers.get("content-type") || "";
@@ -424,7 +434,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.9.0", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.9.1", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -453,10 +463,6 @@ function researchQueries(query) {
   }
   return [{ lang: "en", q: query }, { lang: "en", q: `${query} overview` }];
 }
-
-/* ================================
-   RESEARCH ENGINE (v1.9.0 — Self-Selecting Sources)
-================================ */
 
 async function research(env, query) {
   const q = String(query || "").trim().slice(0, 500);
@@ -502,7 +508,7 @@ async function research(env, query) {
   const material = sources.map(s => `SOURCE: ${s.title}\nURL: ${s.url}\n${s.text}`).join("\n\n---\n\n").slice(0, 26000);
 
   const researchSystem = `
-You are A+ GPT Research Assistant (v1.9.0).
+You are A+ GPT Research Assistant (v1.9.1).
 
 MANDATORY RESEARCH STRATEGY (FOLLOW STRICTLY):
 
@@ -735,7 +741,7 @@ function buildSystemPrompt(context, strategyNote = null) {
     : "";
 
   return `
-You are A+ GPT (v1.9.0), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.9.1), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
 1. UNIVERSAL VERIFICATION: Double-check all calculations and code syntax.
@@ -814,7 +820,6 @@ async function handleTask(req, env, body) {
   const d1Knowledge = knowledge.filter(item => item.retrievalSource === "d1");
   const browserKnowledge = knowledge.filter(item => item.retrievalSource === "browser");
 
-  // Load active research strategy from D1 (injected for research-like queries)
   const looksLikeResearch = /\b(research|compare|difference|vs|versus|kya\s+hai|explain|about|overview|information)\b/i.test(message);
   const strategyNote = looksLikeResearch ? await getResearchStrategy(env) : null;
 
@@ -942,7 +947,7 @@ async function route(req, env) {
     return json({
       skills: [
         { id: "web-research", name: "Topic research", status: "available", scope: "Hindi and English Wikipedia + strategy-driven source declaration" },
-        { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
+        { id: "website-learning", name: "Website learning", status: "available", scope: "Browser-like headers for Cloudflare-protected sites" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
         { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute + suggestions" },
