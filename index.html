@@ -586,19 +586,39 @@ async function fetchD1Count(){
 }
 
 /* ===== INTENT & SEND ===== */
-function intent(q){
-  if(/^\/research\s+/i.test(q))return{type:'research',q:q.replace(/^\/research\s+/i,'')};
-  if(/^research\s+/i.test(q))return{type:'research',q:q.replace(/^research\s+/i,'')};
-  const u=q.match(/https?:\/\/[^\s]+/);
-  if(/^\/learn\s+/i.test(q)&&u)return{type:'learn',url:u[0].replace(/[),.;]+$/,'')};
-  if(u&&/(learn|website|site|seekh|padh)/i.test(q))return{type:'learn',url:u[0].replace(/[),.;]+$/,'')};
-  if(/^\/learnfile/i.test(q))return{type:'learnfile'};
-  if(/^\/execute\s+/i.test(q)){
-    const rest=q.replace(/^\/execute\s+/i,'').trim();
-    return{type:'execute',raw:rest};
+
+function intent(q) {
+  if (/^\/research\s+/i.test(q))
+    return { type: 'research', q: q.replace(/^\/research\s+/i, '') };
+
+  if (/^\/learn(?:\s+|$)/i.test(q)) {
+    const content = q.replace(/^\/learn\s*/i, '').trim();
+
+    if (!content) return { type: 'learn_help' };
+
+    const url = content.match(/https?:\/\/[^\s]+/i)?.[0]
+      ?.replace(/[),.;]+$/, '');
+
+    if (url) return { type: 'learn', url };
+
+    return { type: 'learntext', text: content };
   }
-  return{type:'chat'};
+
+  const u = q.match(/https?:\/\/[^\s]+/);
+
+  if (u && /(learn|website|site|seekh|padh)/i.test(q))
+    return { type: 'learn', url: u[0].replace(/[),.;]+$/, '') };
+
+  if (/^\/learnfile/i.test(q)) return { type: 'learnfile' };
+
+  if (/^\/execute\s+/i.test(q)) {
+    const rest = q.replace(/^\/execute\s+/i, '').trim();
+    return { type: 'execute', raw: rest };
+  }
+
+  return { type: 'chat' };
 }
+
 async function send(){
   const q=$('prompt').value.trim();
   if(!q&&!attachments.length)return;
