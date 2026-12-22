@@ -1,4 +1,4 @@
-const VERSION = "1.8.0";
+const VERSION = "1.9.0";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -249,7 +249,7 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.8.0"
+        "User-Agent": "APlusGPT-Worker/1.9.0"
       },
       body: JSON.stringify({
         language: target.language,
@@ -289,7 +289,7 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.8.0" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.0" }
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -317,7 +317,7 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.8.0"
+        "User-Agent": "APlusGPT-Worker/1.9.0"
       },
       body: JSON.stringify({
         compiler: picked.name,
@@ -333,7 +333,7 @@ async function executeCodeWandbox(language, code) {
     const statusNum = Number(data.status || 0);
     const stderr = data.program_error || data.compiler_error || data.compiler_message || "";
 
-    if (/Resource temporarily unavailable|OCI runtime|crun/i.test(stderr)) {
+    if (/Resource temporarily unavailable|OCI runtime|crun|EAGAIN|OutOfMemory|pthread_create|native thread/i.test(stderr)) {
       return await executeCodeJudge0(language, code);
     }
 
@@ -406,7 +406,7 @@ async function executeCodeJudge0(language, code) {
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.8.0", "accept": "text/html,text/plain,application/xhtml+xml" },
+    headers: { "user-agent": "APlusGPT-Agent/1.9.0", "accept": "text/html,text/plain,application/xhtml+xml" },
     redirect: "follow",
     signal: AbortSignal.timeout(15000)
   });
@@ -424,7 +424,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.8.0", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.9.0", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -453,6 +453,10 @@ function researchQueries(query) {
   }
   return [{ lang: "en", q: query }, { lang: "en", q: `${query} overview` }];
 }
+
+/* ================================
+   RESEARCH ENGINE (v1.9.0 — Self-Selecting Sources)
+================================ */
 
 async function research(env, query) {
   const q = String(query || "").trim().slice(0, 500);
@@ -496,8 +500,41 @@ async function research(env, query) {
   if (!sources.length) throw new Error("Research sources could not be retrieved. " + errors.slice(0, 2).join("; "));
 
   const material = sources.map(s => `SOURCE: ${s.title}\nURL: ${s.url}\n${s.text}`).join("\n\n---\n\n").slice(0, 26000);
+
+  const researchSystem = `
+You are A+ GPT Research Assistant (v1.9.0).
+
+MANDATORY RESEARCH STRATEGY (FOLLOW STRICTLY):
+
+1. FIRST LINE OF YOUR RESPONSE MUST BE:
+"Is sawal ke liye main ye sources check karunga:"
+Then list 2-3 relevant sources with reasons based on topic type:
+- Programming/Coding -> Stack Overflow, GeeksforGeeks, MDN, GitHub, Oracle docs
+- General knowledge -> Wikipedia, Britannica
+- Mathematics -> Wolfram MathWorld, Wikipedia
+- Current events -> News sites, official blogs
+- Medical/Health -> WHO, NIH, Mayo Clinic
+- Finance -> Investopedia, RBI/SEC
+- Academic -> Google Scholar, arXiv
+- History -> Wikipedia, Britannica
+
+2. THEN provide the research answer using ONLY the actual supplied source material (currently Wikipedia only).
+
+3. END WITH:
+"Sources used: [actual source title & URL]"
+"(Suggested: [other sites] — use /learn URL to fetch)"
+
+HONESTY RULES:
+- If only Wikipedia data is supplied, state clearly that only Wikipedia was fetched.
+- NEVER claim you checked websites not in context.
+- NEVER fabricate citations or URLs.
+- If the fetched Wikipedia article is irrelevant to the query, state "No exact Wikipedia match found — use /learn <URL> for specific sites" instead of using wrong data.
+
+Mention source titles. Organize clearly with headings and examples.
+`;
+
   const answer = await runAI(env, [
-    { role: "system", content: "You are A+ GPT Research Assistant. Use supplied source material for factual claims. Organize information clearly with examples. Mention source titles. Never claim exhaustive internet research. This research engine searches Wikipedia only." },
+    { role: "system", content: researchSystem },
     { role: "user", content: `Research request: ${q}\n\nSource material:\n${material}` }
   ], 1800, 0.3);
 
@@ -505,7 +542,7 @@ async function research(env, query) {
     answer,
     sources: sources.map(s => ({ title: s.title, url: s.url, language: s.language })),
     researchProvider: "Hindi and English Wikipedia",
-    limitation: "This version currently searches Wikipedia, not the entire web."
+    limitation: "This version currently searches Wikipedia, not the entire web. Use /learn <URL> to add specific websites."
   };
 }
 
@@ -576,6 +613,16 @@ async function searchKnowledge(env, query, clientKnowledge = []) {
 
   const saved = (result.results || []).map(row => ({ ...decodeKnowledgeRow(row), retrievalSource: "d1" }));
   return [...saved, ...local].slice(0, 10);
+}
+
+async function getResearchStrategy(env) {
+  if (!env.DB) return null;
+  try {
+    const row = await env.DB.prepare(
+      `SELECT id,title,content,source_url,keywords,created_at FROM knowledge WHERE user_id=? AND id=? LIMIT 1`
+    ).bind(OWNER_ID, "research-strategy-v1").first();
+    return row ? decodeKnowledgeRow(row) : null;
+  } catch { return null; }
 }
 
 async function saveEntry(env, entry) {
@@ -682,9 +729,13 @@ function detectIntent(message) {
   return { type: "chat" };
 }
 
-function buildSystemPrompt(context) {
+function buildSystemPrompt(context, strategyNote = null) {
+  const strategyBlock = strategyNote
+    ? `\nACTIVE RESEARCH STRATEGY (from D1):\n${strategyNote.summary || ""}\n${(strategyNote.fullText || "").slice(0, 1500)}\n`
+    : "";
+
   return `
-You are A+ GPT (v1.8.0), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.9.0), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
 1. UNIVERSAL VERIFICATION: Double-check all calculations and code syntax.
@@ -698,7 +749,7 @@ COMMANDS & AUTO-EXECUTE PROTOCOL:
 - IMMEDIATELY after the code block, add this exact marker: EXECUTE_NOW
 - The system will auto-detect EXECUTE_NOW, run the code, and send you actual output.
 - When you receive actual output, verify it honestly — never fabricate.
-
+${strategyBlock}
 RETRIEVED KNOWLEDGE:
 ${context || "(No matching saved knowledge was found.)"}
 `;
@@ -763,6 +814,10 @@ async function handleTask(req, env, body) {
   const d1Knowledge = knowledge.filter(item => item.retrievalSource === "d1");
   const browserKnowledge = knowledge.filter(item => item.retrievalSource === "browser");
 
+  // Load active research strategy from D1 (injected for research-like queries)
+  const looksLikeResearch = /\b(research|compare|difference|vs|versus|kya\s+hai|explain|about|overview|information)\b/i.test(message);
+  const strategyNote = looksLikeResearch ? await getResearchStrategy(env) : null;
+
   const context = knowledge.map(item =>
     `RETRIEVAL SOURCE: ${item.retrievalSource === "d1" ? "D1 PERSISTENT DATABASE" : "BROWSER LOCAL KNOWLEDGE"}\n` +
     `KNOWLEDGE ID: ${item.id || "ID unavailable"}\nTITLE: ${item.title}\nSOURCE: ${item.sourceUrl || "saved knowledge"}\n` +
@@ -770,7 +825,7 @@ async function handleTask(req, env, body) {
   ).join("\n\n--------------------\n\n").slice(0, 9000);
 
   const history = normalizeHistory(body.history, message);
-  const system = buildSystemPrompt(context);
+  const system = buildSystemPrompt(context, strategyNote);
   const isCodePrompt = /\b(java|python|javascript|code|function|class|solver|algorithm|math|derivative|hessian|proof)\b/i.test(message);
   const temp = isCodePrompt ? 0.1 : 0.25;
 
@@ -780,7 +835,7 @@ async function handleTask(req, env, body) {
     { role: "user", content: message }
   ], 1800, temp);
 
-  // ============ AUTO-EXECUTE + SUGGESTIONS (v1.8.0) ============
+  // ============ AUTO-EXECUTE + SUGGESTIONS ============
   let executionResult = null;
   const wantsExecution = /\b(execute|run|chalao|run\s*karo|test\s*karo|compile|verify|run\s*it|chalado)\b/i.test(message);
   const hasExecuteMarker = /EXECUTE_NOW\b/i.test(answer);
@@ -824,7 +879,6 @@ async function handleTask(req, env, body) {
     }
   }
 
-  // Agar EXECUTE_NOW tha par auto-run nahi hua (e.g. bina wantsExecution ke), to button suggestion do
   if (!executionResult && hasExecuteMarker && codeBlocks.length > 0) {
     const lastBlock = codeBlocks[codeBlocks.length - 1];
     suggestions.push({
@@ -836,7 +890,6 @@ async function handleTask(req, env, body) {
     });
   }
 
-  // Agar code hai par EXECUTE_NOW nahi hai, tab bhi manual run button suggestion do
   if (!executionResult && !hasExecuteMarker && codeBlocks.length > 0) {
     const lastBlock = codeBlocks[codeBlocks.length - 1];
     suggestions.push({
@@ -854,6 +907,7 @@ async function handleTask(req, env, body) {
     suggestions,
     task: { type: "assistant_task", status: "answered" },
     knowledgeUsed: knowledge.length,
+    strategyInjected: !!strategyNote,
     knowledgeSources: knowledge.map(item => ({
       id: item.id || null, title: item.title || "Untitled",
       source: item.retrievalSource === "d1" ? "D1 persistent database" : "Browser localStorage"
@@ -887,7 +941,7 @@ async function route(req, env) {
   if (req.method === "GET" && path.endsWith("/skills")) {
     return json({
       skills: [
-        { id: "web-research", name: "Topic research", status: "available", scope: "Hindi and English Wikipedia" },
+        { id: "web-research", name: "Topic research", status: "available", scope: "Hindi and English Wikipedia + strategy-driven source declaration" },
         { id: "website-learning", name: "Website learning", status: "available", scope: "Readable public HTML/text URLs" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
