@@ -126,18 +126,146 @@ function clean(value) {
     .trim();
 }
 
+function unsafeUrlError(message, code = "UNSAFE_URL") {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function isBlockedIPv4(host) {
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some(part => !/^\d{1,3}$/.test(part))) return false;
+  const octets = parts.map(Number);
+  if (octets.some(n => n < 0 || n > 255)) return true;
+
+  const [a, b, c] = octets;
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  );
+}
+
 function safeUrl(raw) {
   let u;
-  try { u = new URL(raw); } catch { throw new Error("Invalid URL."); }
-  if (!["http:", "https:"].includes(u.protocol)) throw new Error("Only HTTP and HTTPS URLs are allowed.");
-  if (u.username || u.password) throw new Error("URLs containing credentials are not allowed.");
-  const h = u.hostname.toLowerCase();
+  try {
+    u = new URL(raw);
+  } catch {
+    throw unsafeUrlError("Invalid URL.");
+  }
+
+  if (!["http:", "https:"].includes(u.protocol)) {
+    throw unsafeUrlError("Only HTTP and HTTPS URLs are allowed.");
+  }
+  if (u.username || u.password) {
+    throw unsafeUrlError("URLs containing credentials are not allowed.");
+  }
+
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
   if (
-    h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" ||
-    h === "0.0.0.0" || h === "::1" || h.startsWith("10.") ||
-    h.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-  ) throw new Error("Private network URLs are blocked.");
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".lan") ||
+    host === "home.arpa" ||
+    !host.includes(".") ||
+    host.startsWith("[") ||
+    host.includes(":") ||
+    isBlockedIPv4(host)
+  ) {
+    throw unsafeUrlError("Private, local, or reserved network URLs are blocked.");
+  }
+
   return u;
+}
+
+const MAX_WEBSITE_BYTES = 1_000_000;
+const MAX_WEBSITE_REDIRECTS = 5;
+
+async function fetchWithSafeRedirects(initialUrl, options = {}, maxRedirects = MAX_WEBSITE_REDIRECTS) {
+  let currentUrl = safeUrl(initialUrl);
+
+  for (let redirects = 0; ; redirects++) {
+    const response = await fetch(currentUrl.toString(), {
+      ...options,
+      redirect: "manual"
+    });
+
+    const isRedirect = [301, 302, 303, 307, 308].includes(response.status);
+    if (!isRedirect) return response;
+
+    if (redirects >= maxRedirects) {
+      try { await response.body?.cancel(); } catch {}
+      throw unsafeUrlError("Website exceeded the maximum redirect limit.", "REDIRECT_POLICY");
+    }
+
+    const location = response.headers.get("location");
+    if (!location) {
+      try { await response.body?.cancel(); } catch {}
+      throw unsafeUrlError("Website returned a redirect without a Location header.", "REDIRECT_POLICY");
+    }
+
+    let nextUrl;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      try { await response.body?.cancel(); } catch {}
+      throw unsafeUrlError("Website returned an invalid redirect URL.", "REDIRECT_POLICY");
+    }
+
+    try { await response.body?.cancel(); } catch {}
+    currentUrl = safeUrl(nextUrl.toString());
+  }
+}
+
+async function readResponseTextLimited(response, maxBytes = MAX_WEBSITE_BYTES) {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (totalBytes < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+
+      const remaining = maxBytes - totalBytes;
+      if (value.byteLength > remaining) {
+        chunks.push(value.slice(0, remaining));
+        totalBytes += remaining;
+        try { await reader.cancel("Website content limit reached."); } catch {}
+        break;
+      }
+
+      chunks.push(value);
+      totalBytes += value.byteLength;
+    }
+
+    if (totalBytes >= maxBytes) {
+      try { await reader.cancel("Website content limit reached."); } catch {}
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(combined);
 }
 
 function extractCodeBlocks(text) {
@@ -409,7 +537,7 @@ async function readWebsite(raw) {
   let usedProxy = false;
 
   try {
-    response = await fetch(url.toString(), {
+    response = await fetchWithSafeRedirects(url.toString(), {
       headers: {
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -421,10 +549,10 @@ async function readWebsite(raw) {
         "sec-fetch-site": "none",
         "upgrade-insecure-requests": "1"
       },
-      redirect: "follow",
       signal: AbortSignal.timeout(15000)
     });
   } catch (err) {
+    if (err?.code === "UNSAFE_URL" || err?.code === "REDIRECT_POLICY") throw err;
     response = null;
   }
 
@@ -432,11 +560,12 @@ async function readWebsite(raw) {
     try {
       usedProxy = true;
       const proxyUrl = "https://r.jina.ai/" + url.toString();
-      response = await fetch(proxyUrl, {
+      response = await fetchWithSafeRedirects(proxyUrl, {
         headers: { "accept": "text/plain", "user-agent": "APlusGPT-Worker/1.9.1" },
         signal: AbortSignal.timeout(30000)
       });
     } catch (proxyErr) {
+      if (proxyErr?.code === "UNSAFE_URL" || proxyErr?.code === "REDIRECT_POLICY") throw proxyErr;
       throw new Error("Both direct fetch and r.jina.ai proxy failed: " + proxyErr.message);
     }
   }
@@ -448,7 +577,7 @@ async function readWebsite(raw) {
     throw new Error("This URL does not return readable HTML or text.");
   }
 
-  const rawText = (await response.text()).slice(0, 1000000);
+  const rawText = await readResponseTextLimited(response, MAX_WEBSITE_BYTES);
   const title = usedProxy
     ? (rawText.match(/^Title:\s*(.+)$/m) || [])[1] || url.hostname
     : (rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || url.hostname;
