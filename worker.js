@@ -400,32 +400,64 @@ async function executeCodeJudge0(language, code) {
 }
 
 /* ================================
-   WEBSITE READING (v1.9.1 — Browser-like Headers)
+   WEBSITE READING (Direct + r.jina.ai proxy fallback)
 ================================ */
 
 async function readWebsite(raw) {
   const url = safeUrl(raw);
-  const response = await fetch(url.toString(), {
-    headers: {
-      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-      "accept-language": "en-US,en;q=0.9",
-      "cache-control": "no-cache",
-      "pragma": "no-cache",
-      "sec-fetch-dest": "document",
-      "sec-fetch-mode": "navigate",
-      "sec-fetch-site": "none",
-      "upgrade-insecure-requests": "1"
-    },
-    redirect: "follow",
-    signal: AbortSignal.timeout(20000)
-  });
+  let response = null;
+  let usedProxy = false;
+
+  try {
+    response = await fetch(url.toString(), {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "accept-language": "en-US,en;q=0.9",
+        "cache-control": "no-cache",
+        "pragma": "no-cache",
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-site": "none",
+        "upgrade-insecure-requests": "1"
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch (err) {
+    response = null;
+  }
+
+  if (!response || !response.ok || [403, 429, 530].includes(response.status)) {
+    try {
+      usedProxy = true;
+      const proxyUrl = "https://r.jina.ai/" + url.toString();
+      response = await fetch(proxyUrl, {
+        headers: { "accept": "text/plain", "user-agent": "APlusGPT-Worker/1.9.1" },
+        signal: AbortSignal.timeout(30000)
+      });
+    } catch (proxyErr) {
+      throw new Error("Both direct fetch and r.jina.ai proxy failed: " + proxyErr.message);
+    }
+  }
+
   if (!response.ok) throw new Error(`Website returned HTTP ${response.status}.`);
+
   const type = response.headers.get("content-type") || "";
-  if (!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type)) throw new Error("This URL does not return readable HTML or text.");
+  if (!usedProxy && !/text\/html|text\/plain|application\/xhtml\+xml/i.test(type)) {
+    throw new Error("This URL does not return readable HTML or text.");
+  }
+
   const rawText = (await response.text()).slice(0, 1000000);
-  const title = (rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || url.hostname;
-  return { title: clean(title).slice(0, 180), url: url.toString(), text: clean(rawText).slice(0, 18000) };
+  const title = usedProxy
+    ? (rawText.match(/^Title:\s*(.+)$/m) || [])[1] || url.hostname
+    : (rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || url.hostname;
+
+  return {
+    title: clean(title).slice(0, 180),
+    url: url.toString(),
+    text: clean(rawText).slice(0, 18000)
+  };
 }
 
 async function wikiApi(language, params) {
@@ -840,7 +872,6 @@ async function handleTask(req, env, body) {
     { role: "user", content: message }
   ], 1800, temp);
 
-  // ============ AUTO-EXECUTE + SUGGESTIONS ============
   let executionResult = null;
   const wantsExecution = /\b(execute|run|chalao|run\s*karo|test\s*karo|compile|verify|run\s*it|chalado)\b/i.test(message);
   const hasExecuteMarker = /EXECUTE_NOW\b/i.test(answer);
@@ -947,7 +978,7 @@ async function route(req, env) {
     return json({
       skills: [
         { id: "web-research", name: "Topic research", status: "available", scope: "Hindi and English Wikipedia + strategy-driven source declaration" },
-        { id: "website-learning", name: "Website learning", status: "available", scope: "Browser-like headers for Cloudflare-protected sites" },
+        { id: "website-learning", name: "Website learning", status: "available", scope: "Direct fetch + r.jina.ai proxy fallback for Cloudflare-protected sites" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
         { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute + suggestions" },
