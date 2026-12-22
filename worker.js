@@ -281,8 +281,10 @@ function safeUrl(raw) {
   }
 
   const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  const isIPv4Literal = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
   if (
     !host ||
+    isIPv4Literal ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
@@ -302,6 +304,9 @@ function safeUrl(raw) {
 
 const MAX_WEBSITE_BYTES = 1_000_000;
 const MAX_WEBSITE_REDIRECTS = 5;
+// Cloudflare Workers fetch does not expose DNS resolution pinning. These checks
+// reject local/reserved names and IP literals and revalidate every redirect, but
+// cannot fully eliminate DNS-rebinding risk for attacker-controlled hostnames.
 
 async function fetchWithSafeRedirects(initialUrl, options = {}, maxRedirects = MAX_WEBSITE_REDIRECTS) {
   let currentUrl = safeUrl(initialUrl);
@@ -468,7 +473,32 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
    CODE EXECUTION: PISTON -> WANDBOX -> JUDGE0
 ================================ */
 
+const MAX_EXECUTION_CODE_BYTES = 32 * 1024;
+const EXECUTION_PROVIDER_TIMEOUT_MS = 12_000;
+
+function validateExecutionCode(code) {
+  const source = String(code ?? "");
+  const size = encoder.encode(source).byteLength;
+  if (!source.trim()) throw new Error("Code is required.");
+  if (size > MAX_EXECUTION_CODE_BYTES) {
+    throw new Error(`Code exceeds the ${MAX_EXECUTION_CODE_BYTES}-byte execution limit.`);
+  }
+  return source;
+}
+
+function limitExecutionOutput(result, maxChars = 12000) {
+  const safe = { ...result };
+  for (const key of ["stdout", "stderr"]) {
+    const value = String(safe[key] || "");
+    safe[key] = value.length > maxChars
+      ? value.slice(0, maxChars) + "\n[output truncated by A+ GPT]"
+      : value;
+  }
+  return safe;
+}
+
 async function executeCodePiston(language, code) {
+  code = validateExecutionCode(code);
   const langMap = {
     "js": { language: "javascript", version: "18.15.0" },
     "javascript": { language: "javascript", version: "18.15.0" },
@@ -489,8 +519,9 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.9.1"
+        "User-Agent": "APlusGPT-Worker/1.9.1-hardened"
       },
+      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         language: target.language,
         version: target.version,
@@ -513,7 +544,7 @@ async function executeCodePiston(language, code) {
     if (!out.stdout && !out.stderr && (out.exitCode === -1 || out.exitCode === 0)) {
       return await executeCodeWandbox(language, code);
     }
-    return out;
+    return limitExecutionOutput(out);
   } catch (err) {
     return await executeCodeWandbox(language, code);
   }
@@ -529,7 +560,8 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.1" }
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.1-hardened" },
+      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS)
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -557,8 +589,9 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.9.1"
+        "User-Agent": "APlusGPT-Worker/1.9.1-hardened"
       },
+      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         compiler: picked.name,
         code: finalCode,
@@ -577,14 +610,14 @@ async function executeCodeWandbox(language, code) {
       return await executeCodeJudge0(language, code);
     }
 
-    return {
+    return limitExecutionOutput({
       stdout: data.program_output || "",
       stderr,
       exitCode: statusNum,
       language: lang,
       version: picked.name,
       engine: "wandbox"
-    };
+    });
   } catch (err) {
     return await executeCodeJudge0(language, code);
   }
@@ -611,6 +644,7 @@ async function executeCodeJudge0(language, code) {
     const resp = await fetch("https://ce.judge0.com/submissions?wait=true", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         language_id: langId,
         source_code: String(code || ""),
@@ -626,14 +660,14 @@ async function executeCodeJudge0(language, code) {
     const statusDesc = data?.status?.description || "";
     const isCompileErr = /Compilation Error/i.test(statusDesc);
 
-    return {
+    return limitExecutionOutput({
       stdout: data.stdout || "",
       stderr: isCompileErr ? (data.compile_output || data.stderr || "") : (data.stderr || data.compile_output || ""),
       exitCode: isCompileErr ? 1 : (data.exit_code ?? -1),
       language: lang,
       version: "Judge0 CE",
       engine: "judge0"
-    };
+    });
   } catch (err) {
     return { stdout: "", stderr: `Judge0 execution error: ${err.message}`, exitCode: -1, language: lang, version: "Judge0 CE", engine: "judge0" };
   }
@@ -908,21 +942,35 @@ async function saveEntry(env, entry) {
   if (!entry?.id) throw new Error("Knowledge entry ID is missing.");
   if (!env.DB) return { ...entry, verified: false, reason: "D1 not bound" };
 
+  const id = String(entry.id);
+  const title = String(entry.title || "Untitled");
   const storedContent = JSON.stringify({ summary: String(entry.summary || ""), fullText: String(entry.fullText || "") });
+  const sourceUrl = String(entry.sourceUrl || "");
   const keywords = JSON.stringify(Array.isArray(entry.keywords) ? entry.keywords : []);
+  const createdAt = entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString();
 
   await env.DB.prepare(
     `INSERT INTO knowledge (id,user_id,title,content,source_url,keywords,created_at) VALUES (?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET title=excluded.title, content=excluded.content, source_url=excluded.source_url, keywords=excluded.keywords, created_at=excluded.created_at
      WHERE knowledge.user_id=excluded.user_id`
-  ).bind(
-    String(entry.id), OWNER_ID, String(entry.title || "Untitled"),
-    storedContent, String(entry.sourceUrl || ""), keywords,
-    entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString()
-  ).run();
+  ).bind(id, OWNER_ID, title, storedContent, sourceUrl, keywords, createdAt).run();
 
-  const verify = await env.DB.prepare(`SELECT id, title FROM knowledge WHERE id=? AND user_id=?`).bind(String(entry.id), OWNER_ID).first();
-  if (!verify) throw new Error("D1 save verification failed: Record not found after insert.");
+  const verify = await env.DB.prepare(
+    `SELECT id,user_id,title,content,source_url,keywords,created_at FROM knowledge WHERE id=? AND user_id=?`
+  ).bind(id, OWNER_ID).first();
+
+  const exactMatch = !!verify &&
+    String(verify.id) === id &&
+    String(verify.user_id) === OWNER_ID &&
+    String(verify.title) === title &&
+    String(verify.content) === storedContent &&
+    String(verify.source_url || "") === sourceUrl &&
+    String(verify.keywords || "[]") === keywords &&
+    String(verify.created_at) === createdAt;
+
+  if (!exactMatch) {
+    throw new Error("D1 save verification failed: stored record did not exactly match the submitted entry.");
+  }
   return { ...entry, verified: true };
 }
 
