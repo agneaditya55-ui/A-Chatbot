@@ -100,10 +100,17 @@ async function passwordMatches(provided, expected) {
 const LOGIN_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 const LOGIN_RATE_LIMIT_MAX_FAILURES = 8;
 
-async function getLoginClientKey(request) {
+async function getLoginClientKey(request, env) {
   const ip = String(request.headers.get("CF-Connecting-IP") || "").trim();
   if (!ip) throw new Error("Client IP is unavailable; login rate limiting cannot be enforced.");
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(ip));
+
+  // Use a keyed HMAC so a leaked D1 table cannot be used for offline IP guessing.
+  const key = await getSessionKey(env);
+  const digest = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode("A+ GPT login rate-limit IP: " + ip)
+  );
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -119,14 +126,10 @@ async function ensureLoginRateLimitTable(env) {
   `).run();
 }
 
-async function getLoginRateLimit(env, ipHash) {
-  return await env.DB.prepare(
-    "SELECT window_start, attempts FROM login_rate_limits WHERE ip_hash = ? LIMIT 1"
-  ).bind(ipHash).first();
-}
-
-async function recordFailedLogin(env, ipHash, now) {
-  await env.DB.prepare(`
+async function recordLoginAttempt(env, ipHash, now) {
+  // Reserve an attempt atomically BEFORE checking the password. This prevents
+  // concurrent requests from all passing a stale pre-check at the threshold.
+  const row = await env.DB.prepare(`
     INSERT INTO login_rate_limits (ip_hash, window_start, attempts, updated_at)
     VALUES (?, ?, 1, ?)
     ON CONFLICT(ip_hash) DO UPDATE SET
@@ -139,14 +142,14 @@ async function recordFailedLogin(env, ipHash, now) {
         ELSE login_rate_limits.attempts + 1
       END,
       updated_at = excluded.updated_at
+    RETURNING window_start, attempts
   `).bind(
     ipHash, now, now,
     LOGIN_RATE_LIMIT_WINDOW_SECONDS,
     LOGIN_RATE_LIMIT_WINDOW_SECONDS
-  ).run();
+  ).first();
 
-  const row = await getLoginRateLimit(env, ipHash);
-  if (!row) throw new Error("Login rate-limit update could not be verified.");
+  if (!row) throw new Error("Login rate-limit attempt could not be verified.");
   return row;
 }
 
@@ -170,30 +173,30 @@ async function handleLogin(request, env) {
   let ipHash;
   try {
     await ensureLoginRateLimitTable(env);
-    ipHash = await getLoginClientKey(request);
+    ipHash = await getLoginClientKey(request, env);
   } catch (error) {
     console.error("Login rate limiting unavailable:", error.message);
     return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
   }
 
   const now = Math.floor(Date.now() / 1000);
+  let attempt;
   try {
-    const existing = await getLoginRateLimit(env, ipHash);
-    if (
-      existing &&
-      now - Number(existing.window_start) < LOGIN_RATE_LIMIT_WINDOW_SECONDS &&
-      Number(existing.attempts) >= LOGIN_RATE_LIMIT_MAX_FAILURES
-    ) {
-      return loginRateLimitResponse(existing, now);
-    }
-
-    // Opportunistic cleanup; only hashed IP values are stored.
+    attempt = await recordLoginAttempt(env, ipHash, now);
+    // Opportunistic cleanup; only keyed HMAC values are stored.
     await env.DB.prepare(
-      "DELETE FROM login_rate_limits WHERE updated_at < ?"
-    ).bind(now - 24 * 60 * 60).run();
+      "DELETE FROM login_rate_limits WHERE updated_at < ? AND ip_hash <> ?"
+    ).bind(now - 24 * 60 * 60, ipHash).run();
   } catch (error) {
-    console.error("Login rate-limit lookup failed:", error.message);
+    console.error("Login rate-limit attempt could not be recorded:", error.message);
     return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+  }
+
+  if (
+    now - Number(attempt.window_start) < LOGIN_RATE_LIMIT_WINDOW_SECONDS &&
+    Number(attempt.attempts) > LOGIN_RATE_LIMIT_MAX_FAILURES
+  ) {
+    return loginRateLimitResponse(attempt, now);
   }
 
   let body;
@@ -201,17 +204,8 @@ async function handleLogin(request, env) {
   const password = String(body.password || "");
 
   if (!(await passwordMatches(password, env.APP_PASSWORD))) {
-    try {
-      const updated = await recordFailedLogin(env, ipHash, now);
-      if (
-        now - Number(updated.window_start) < LOGIN_RATE_LIMIT_WINDOW_SECONDS &&
-        Number(updated.attempts) >= LOGIN_RATE_LIMIT_MAX_FAILURES
-      ) {
-        return loginRateLimitResponse(updated, now);
-      }
-    } catch (error) {
-      console.error("Login failure counter could not be updated:", error.message);
-      return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+    if (Number(attempt.attempts) >= LOGIN_RATE_LIMIT_MAX_FAILURES) {
+      return loginRateLimitResponse(attempt, now);
     }
     return json({ error: "Incorrect password." }, 401);
   }
