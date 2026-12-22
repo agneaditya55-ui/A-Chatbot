@@ -93,18 +93,136 @@ async function passwordMatches(provided, expected) {
   return difference === 0;
 }
 
+/* ================================
+   LOGIN RATE LIMITING
+================================ */
+
+const LOGIN_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
+const LOGIN_RATE_LIMIT_MAX_FAILURES = 8;
+
+async function getLoginClientKey(request) {
+  const ip = String(request.headers.get("CF-Connecting-IP") || "").trim();
+  if (!ip) throw new Error("Client IP is unavailable; login rate limiting cannot be enforced.");
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(ip));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function ensureLoginRateLimitTable(env) {
+  if (!env.DB) throw new Error("D1 is required for login rate limiting but the DB binding is missing.");
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS login_rate_limits (
+      ip_hash TEXT PRIMARY KEY,
+      window_start INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    )
+  `).run();
+}
+
+async function getLoginRateLimit(env, ipHash) {
+  return await env.DB.prepare(
+    "SELECT window_start, attempts FROM login_rate_limits WHERE ip_hash = ? LIMIT 1"
+  ).bind(ipHash).first();
+}
+
+async function recordFailedLogin(env, ipHash, now) {
+  await env.DB.prepare(`
+    INSERT INTO login_rate_limits (ip_hash, window_start, attempts, updated_at)
+    VALUES (?, ?, 1, ?)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      window_start = CASE
+        WHEN excluded.updated_at - login_rate_limits.window_start >= ? THEN excluded.updated_at
+        ELSE login_rate_limits.window_start
+      END,
+      attempts = CASE
+        WHEN excluded.updated_at - login_rate_limits.window_start >= ? THEN 1
+        ELSE login_rate_limits.attempts + 1
+      END,
+      updated_at = excluded.updated_at
+  `).bind(
+    ipHash, now, now,
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS
+  ).run();
+
+  const row = await getLoginRateLimit(env, ipHash);
+  if (!row) throw new Error("Login rate-limit update could not be verified.");
+  return row;
+}
+
+function loginRateLimitResponse(row, now) {
+  const elapsed = Math.max(0, now - Number(row.window_start || now));
+  const retryAfterSeconds = Math.max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - elapsed);
+  return json({
+    error: "Too many incorrect password attempts. Please try again later.",
+    code: "LOGIN_RATE_LIMITED",
+    retryAfterSeconds
+  }, 429);
+}
+
 async function handleLogin(request, env) {
   if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
   if (!env.APP_PASSWORD) return json({ error: "APP_PASSWORD secret is not configured." }, 503);
   if (!env.SESSION_SECRET || String(env.SESSION_SECRET).length < 32) {
     return json({ error: "SESSION_SECRET is missing or too short." }, 503);
   }
+
+  let ipHash;
+  try {
+    await ensureLoginRateLimitTable(env);
+    ipHash = await getLoginClientKey(request);
+  } catch (error) {
+    console.error("Login rate limiting unavailable:", error.message);
+    return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const existing = await getLoginRateLimit(env, ipHash);
+    if (
+      existing &&
+      now - Number(existing.window_start) < LOGIN_RATE_LIMIT_WINDOW_SECONDS &&
+      Number(existing.attempts) >= LOGIN_RATE_LIMIT_MAX_FAILURES
+    ) {
+      return loginRateLimitResponse(existing, now);
+    }
+
+    // Opportunistic cleanup; only hashed IP values are stored.
+    await env.DB.prepare(
+      "DELETE FROM login_rate_limits WHERE updated_at < ?"
+    ).bind(now - 24 * 60 * 60).run();
+  } catch (error) {
+    console.error("Login rate-limit lookup failed:", error.message);
+    return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+  }
+
   let body;
   try { body = await request.json(); } catch { return json({ error: "Invalid JSON body." }, 400); }
   const password = String(body.password || "");
+
   if (!(await passwordMatches(password, env.APP_PASSWORD))) {
+    try {
+      const updated = await recordFailedLogin(env, ipHash, now);
+      if (
+        now - Number(updated.window_start) < LOGIN_RATE_LIMIT_WINDOW_SECONDS &&
+        Number(updated.attempts) >= LOGIN_RATE_LIMIT_MAX_FAILURES
+      ) {
+        return loginRateLimitResponse(updated, now);
+      }
+    } catch (error) {
+      console.error("Login failure counter could not be updated:", error.message);
+      return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+    }
     return json({ error: "Incorrect password." }, 401);
   }
+
+  try {
+    await env.DB.prepare("DELETE FROM login_rate_limits WHERE ip_hash = ?").bind(ipHash).run();
+  } catch (error) {
+    console.error("Could not clear successful-login failure counter:", error.message);
+    return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+  }
+
   const session = await createSession(env);
   return json({ success: true, token: session.token, expiresIn: session.expiresIn });
 }
@@ -839,10 +957,11 @@ async function prepareLearning(env, source, mode) {
   if (mode === "auto") {
     const saved = await saveEntry(env, entry);
     return {
-      saved: saved.verified,
+      saved: saved.verified === true,
+      verified: saved.verified === true,
       persistent: !!env.DB,
       entry,
-      answer: saved.verified ? `I studied the source, saved it in D1, and verified the record: ${entry.title}` : `I prepared the note, but D1 persistence is unavailable.`,
+      answer: saved.verified === true ? `I studied the source, saved it in D1, and verified the record: ${entry.title}` : `I prepared the note, but D1 persistence is unavailable.`,
       sources: [{ title: source.title, url: source.url }]
     };
   }
@@ -910,6 +1029,15 @@ You are A+ GPT (v1.9.1), a high-reliability, universal problem-solving AI assist
 3. EDGE-CASE SANITIZATION: Handle NaN, Infinity, and invalid inputs.
 4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python, EVERY multiplication must use explicit "*". NEVER write "4.0 x x x". Write "4.0 * x * x * x". NEVER put "*" before variable names or type keywords.
 5. GROUNDED HONESTY: Never fake execution or sources. If you cannot run code, state NOT EXECUTED.
+
+D1 DATABASE & SAVING HONESTY (MANDATORY):
+- Ordinary chat and retrieved browser/localStorage knowledge do NOT give you direct access to write to D1.
+- Never claim that a note, file, URL, lesson, or fact was saved permanently unless the backend's actual response for that save operation explicitly contains BOTH saved === true AND verified === true.
+- A prepared summary, a generated knowledge entry, a pending approval, a successful HTTP status, or a browser/localStorage update is NOT proof of D1 persistence.
+- If the actual save response is absent, ambiguous, failed, or lacks either confirmation, say clearly: "NOT SAVED / NOT VERIFIED IN D1."
+- Never invent database row IDs, timestamps, SQL results, row counts, or readback confirmations.
+- For learning from a URL or pasted text, use the /learn approval workflow. Saving is complete only after the user approves and the /knowledge/save operation returns saved === true and verified === true.
+- Clearly distinguish "D1 persistent database" from "browser local knowledge". Never describe browser-local knowledge as cross-device or permanent D1 storage.
 
 COMMANDS & AUTO-EXECUTE PROTOCOL:
 - Whenever you write runnable code, wrap it in \`\`\`java (or python/js) triple backticks.
@@ -1109,7 +1237,7 @@ async function route(req, env) {
         { id: "web-research", name: "Topic research", status: "available", scope: "Hindi and English Wikipedia + strategy-driven source declaration" },
         { id: "website-learning", name: "Website learning", status: "available", scope: "Direct fetch + r.jina.ai proxy fallback for Cloudflare-protected sites" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
-        { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
+        { id: "text-file-analysis", name: "File analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
         { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute + suggestions" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
