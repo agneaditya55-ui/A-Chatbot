@@ -1,4 +1,4 @@
-const VERSION = "1.9.1";
+const VERSION = "1.9.2";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it-external";
 const APP_ORIGIN = "https://agneaditya55-ui.github.io";
 const OWNER_ID = "owner";
@@ -13,6 +13,36 @@ const CORS = {
 };
 
 const encoder = new TextEncoder();
+
+// Best-effort per-isolate login throttling. For globally durable rate limiting,
+// bind a KV namespace or Durable Object; this map resets when an isolate is recycled.
+const LOGIN_ATTEMPTS = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_MAX_KEYS = 5000;
+
+function loginRateKey(request) {
+  return String(request.headers.get("CF-Connecting-IP") || "unknown").slice(0, 100);
+}
+
+function getLoginRateState(key, now = Date.now()) {
+  let state = LOGIN_ATTEMPTS.get(key);
+  if (!state || now - state.startedAt >= LOGIN_WINDOW_MS) {
+    state = { startedAt: now, count: 0 };
+    LOGIN_ATTEMPTS.set(key, state);
+  }
+  return state;
+}
+
+function trimLoginRateMap(now = Date.now()) {
+  for (const [key, state] of LOGIN_ATTEMPTS) {
+    if (now - state.startedAt >= LOGIN_WINDOW_MS) LOGIN_ATTEMPTS.delete(key);
+  }
+  while (LOGIN_ATTEMPTS.size > LOGIN_MAX_KEYS) {
+    const firstKey = LOGIN_ATTEMPTS.keys().next().value;
+    LOGIN_ATTEMPTS.delete(firstKey);
+  }
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -93,130 +123,31 @@ async function passwordMatches(provided, expected) {
   return difference === 0;
 }
 
-/* ================================
-   LOGIN RATE LIMITING
-================================ */
-
-const LOGIN_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
-const LOGIN_RATE_LIMIT_MAX_FAILURES = 8;
-
-async function getLoginClientKey(request, env) {
-  const ip = String(request.headers.get("CF-Connecting-IP") || "").trim();
-  if (!ip) throw new Error("Client IP is unavailable; login rate limiting cannot be enforced.");
-
-  // Use a keyed HMAC so a leaked D1 table cannot be used for offline IP guessing.
-  const key = await getSessionKey(env);
-  const digest = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    encoder.encode("A+ GPT login rate-limit IP: " + ip)
-  );
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function ensureLoginRateLimitTable(env) {
-  if (!env.DB) throw new Error("D1 is required for login rate limiting but the DB binding is missing.");
-  await env.DB.prepare(`
-    CREATE TABLE IF NOT EXISTS login_rate_limits (
-      ip_hash TEXT PRIMARY KEY,
-      window_start INTEGER NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      updated_at INTEGER NOT NULL
-    )
-  `).run();
-}
-
-async function recordLoginAttempt(env, ipHash, now) {
-  // Reserve an attempt atomically BEFORE checking the password. This prevents
-  // concurrent requests from all passing a stale pre-check at the threshold.
-  const row = await env.DB.prepare(`
-    INSERT INTO login_rate_limits (ip_hash, window_start, attempts, updated_at)
-    VALUES (?, ?, 1, ?)
-    ON CONFLICT(ip_hash) DO UPDATE SET
-      window_start = CASE
-        WHEN excluded.updated_at - login_rate_limits.window_start >= ? THEN excluded.updated_at
-        ELSE login_rate_limits.window_start
-      END,
-      attempts = CASE
-        WHEN excluded.updated_at - login_rate_limits.window_start >= ? THEN 1
-        ELSE login_rate_limits.attempts + 1
-      END,
-      updated_at = excluded.updated_at
-    RETURNING window_start, attempts
-  `).bind(
-    ipHash, now, now,
-    LOGIN_RATE_LIMIT_WINDOW_SECONDS,
-    LOGIN_RATE_LIMIT_WINDOW_SECONDS
-  ).first();
-
-  if (!row) throw new Error("Login rate-limit attempt could not be verified.");
-  return row;
-}
-
-function loginRateLimitResponse(row, now) {
-  const elapsed = Math.max(0, now - Number(row.window_start || now));
-  const retryAfterSeconds = Math.max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - elapsed);
-  return json({
-    error: "Too many incorrect password attempts. Please try again later.",
-    code: "LOGIN_RATE_LIMITED",
-    retryAfterSeconds
-  }, 429);
-}
-
 async function handleLogin(request, env) {
   if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
   if (!env.APP_PASSWORD) return json({ error: "APP_PASSWORD secret is not configured." }, 503);
   if (!env.SESSION_SECRET || String(env.SESSION_SECRET).length < 32) {
     return json({ error: "SESSION_SECRET is missing or too short." }, 503);
   }
-
-  let ipHash;
-  try {
-    await ensureLoginRateLimitTable(env);
-    ipHash = await getLoginClientKey(request, env);
-  } catch (error) {
-    console.error("Login rate limiting unavailable:", error.message);
-    return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
+  const now = Date.now();
+  trimLoginRateMap(now);
+  const rateKey = loginRateKey(request);
+  const rateState = getLoginRateState(rateKey, now);
+  if (rateState.count >= LOGIN_MAX_ATTEMPTS) {
+    const retryAfter = Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - rateState.startedAt)) / 1000));
+    return new Response(JSON.stringify({ error: "Too many login attempts. Try again later.", retryAfter }), {
+      status: 429,
+      headers: { ...CORS, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": String(retryAfter) }
+    });
   }
-
-  const now = Math.floor(Date.now() / 1000);
-  let attempt;
-  try {
-    attempt = await recordLoginAttempt(env, ipHash, now);
-    // Opportunistic cleanup; only keyed HMAC values are stored.
-    await env.DB.prepare(
-      "DELETE FROM login_rate_limits WHERE updated_at < ? AND ip_hash <> ?"
-    ).bind(now - 24 * 60 * 60, ipHash).run();
-  } catch (error) {
-    console.error("Login rate-limit attempt could not be recorded:", error.message);
-    return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
-  }
-
-  if (
-    now - Number(attempt.window_start) < LOGIN_RATE_LIMIT_WINDOW_SECONDS &&
-    Number(attempt.attempts) > LOGIN_RATE_LIMIT_MAX_FAILURES
-  ) {
-    return loginRateLimitResponse(attempt, now);
-  }
-
   let body;
   try { body = await request.json(); } catch { return json({ error: "Invalid JSON body." }, 400); }
-  const password = String(body.password || "");
-
+  const password = String(body.password || "").slice(0, 4096);
   if (!(await passwordMatches(password, env.APP_PASSWORD))) {
-    if (Number(attempt.attempts) >= LOGIN_RATE_LIMIT_MAX_FAILURES) {
-      return loginRateLimitResponse(attempt, now);
-    }
+    rateState.count += 1;
     return json({ error: "Incorrect password." }, 401);
   }
-
-  try {
-    await env.DB.prepare("DELETE FROM login_rate_limits WHERE ip_hash = ?").bind(ipHash).run();
-  } catch (error) {
-    console.error("Could not clear successful-login failure counter:", error.message);
-    return json({ error: "Login protection is temporarily unavailable. Please try again later." }, 503);
-  }
-
+  LOGIN_ATTEMPTS.delete(rateKey);
   const session = await createSession(env);
   return json({ success: true, token: session.token, expiresIn: session.expiresIn });
 }
@@ -238,151 +169,33 @@ function clean(value) {
     .trim();
 }
 
-function unsafeUrlError(message, code = "UNSAFE_URL") {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
-function isBlockedIPv4(host) {
-  const parts = host.split(".");
-  if (parts.length !== 4 || parts.some(part => !/^\d{1,3}$/.test(part))) return false;
-  const octets = parts.map(Number);
-  if (octets.some(n => n < 0 || n > 255)) return true;
-
-  const [a, b, c] = octets;
-  return (
-    a === 0 || a === 10 || a === 127 || a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
-    (a === 192 && b === 88 && c === 99) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    (a === 198 && b === 51 && c === 100) ||
-    (a === 203 && b === 0 && c === 113)
-  );
-}
-
 function safeUrl(raw) {
   let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw unsafeUrlError("Invalid URL.");
+  try { u = new URL(raw); } catch { throw new Error("Invalid URL."); }
+  if (!["http:", "https:"].includes(u.protocol)) throw new Error("Only HTTP and HTTPS URLs are allowed.");
+  if (u.username || u.password) throw new Error("URLs containing credentials are not allowed.");
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const a = ipv4.slice(1).map(Number);
+    if (a.some(n => n < 0 || n > 255) ||
+        a[0] === 0 || a[0] === 10 || a[0] === 127 || a[0] >= 224 ||
+        (a[0] === 169 && a[1] === 254) ||
+        (a[0] === 172 && a[1] >= 16 && a[1] <= 31) ||
+        (a[0] === 192 && a[1] === 168) ||
+        (a[0] === 100 && a[1] >= 64 && a[1] <= 127) ||
+        (a[0] === 192 && a[1] === 0 && a[2] === 0) ||
+        (a[0] === 198 && (a[1] === 18 || a[1] === 19))) {
+      throw new Error("Private or reserved network URLs are blocked.");
+    }
   }
-
-  if (!["http:", "https:"].includes(u.protocol)) {
-    throw unsafeUrlError("Only HTTP and HTTPS URLs are allowed.");
+  const isIpv6 = h.includes(":");
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") ||
+      (isIpv6 && (h === "::" || h === "::1" || /^f[cd]/i.test(h) ||
+        /^fe[89ab]/i.test(h) || h.startsWith("ff") || h.startsWith("::ffff:")))) {
+    throw new Error("Private or reserved network URLs are blocked.");
   }
-  if (u.username || u.password) {
-    throw unsafeUrlError("URLs containing credentials are not allowed.");
-  }
-
-  const host = u.hostname.toLowerCase().replace(/\.$/, "");
-  const isIPv4Literal = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
-  if (
-    !host ||
-    isIPv4Literal ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.endsWith(".lan") ||
-    host === "home.arpa" ||
-    !host.includes(".") ||
-    host.startsWith("[") ||
-    host.includes(":") ||
-    isBlockedIPv4(host)
-  ) {
-    throw unsafeUrlError("Private, local, or reserved network URLs are blocked.");
-  }
-
   return u;
-}
-
-const MAX_WEBSITE_BYTES = 1_000_000;
-const MAX_WEBSITE_REDIRECTS = 5;
-// Cloudflare Workers fetch does not expose DNS resolution pinning. These checks
-// reject local/reserved names and IP literals and revalidate every redirect, but
-// cannot fully eliminate DNS-rebinding risk for attacker-controlled hostnames.
-
-async function fetchWithSafeRedirects(initialUrl, options = {}, maxRedirects = MAX_WEBSITE_REDIRECTS) {
-  let currentUrl = safeUrl(initialUrl);
-
-  for (let redirects = 0; ; redirects++) {
-    const response = await fetch(currentUrl.toString(), {
-      ...options,
-      redirect: "manual"
-    });
-
-    const isRedirect = [301, 302, 303, 307, 308].includes(response.status);
-    if (!isRedirect) return response;
-
-    if (redirects >= maxRedirects) {
-      try { await response.body?.cancel(); } catch {}
-      throw unsafeUrlError("Website exceeded the maximum redirect limit.", "REDIRECT_POLICY");
-    }
-
-    const location = response.headers.get("location");
-    if (!location) {
-      try { await response.body?.cancel(); } catch {}
-      throw unsafeUrlError("Website returned a redirect without a Location header.", "REDIRECT_POLICY");
-    }
-
-    let nextUrl;
-    try {
-      nextUrl = new URL(location, currentUrl);
-    } catch {
-      try { await response.body?.cancel(); } catch {}
-      throw unsafeUrlError("Website returned an invalid redirect URL.", "REDIRECT_POLICY");
-    }
-
-    try { await response.body?.cancel(); } catch {}
-    currentUrl = safeUrl(nextUrl.toString());
-  }
-}
-
-async function readResponseTextLimited(response, maxBytes = MAX_WEBSITE_BYTES) {
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-
-  const chunks = [];
-  let totalBytes = 0;
-
-  try {
-    while (totalBytes < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value?.byteLength) continue;
-
-      const remaining = maxBytes - totalBytes;
-      if (value.byteLength > remaining) {
-        chunks.push(value.slice(0, remaining));
-        totalBytes += remaining;
-        try { await reader.cancel("Website content limit reached."); } catch {}
-        break;
-      }
-
-      chunks.push(value);
-      totalBytes += value.byteLength;
-    }
-
-    if (totalBytes >= maxBytes) {
-      try { await reader.cancel("Website content limit reached."); } catch {}
-    }
-  } finally {
-    try { reader.releaseLock(); } catch {}
-  }
-
-  const combined = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(combined);
 }
 
 function extractCodeBlocks(text) {
@@ -473,32 +286,7 @@ async function runAI(env, messages, maxTokens = 1600, temp = 0.25) {
    CODE EXECUTION: PISTON -> WANDBOX -> JUDGE0
 ================================ */
 
-const MAX_EXECUTION_CODE_BYTES = 32 * 1024;
-const EXECUTION_PROVIDER_TIMEOUT_MS = 12_000;
-
-function validateExecutionCode(code) {
-  const source = String(code ?? "");
-  const size = encoder.encode(source).byteLength;
-  if (!source.trim()) throw new Error("Code is required.");
-  if (size > MAX_EXECUTION_CODE_BYTES) {
-    throw new Error(`Code exceeds the ${MAX_EXECUTION_CODE_BYTES}-byte execution limit.`);
-  }
-  return source;
-}
-
-function limitExecutionOutput(result, maxChars = 12000) {
-  const safe = { ...result };
-  for (const key of ["stdout", "stderr"]) {
-    const value = String(safe[key] || "");
-    safe[key] = value.length > maxChars
-      ? value.slice(0, maxChars) + "\n[output truncated by A+ GPT]"
-      : value;
-  }
-  return safe;
-}
-
 async function executeCodePiston(language, code) {
-  code = validateExecutionCode(code);
   const langMap = {
     "js": { language: "javascript", version: "18.15.0" },
     "javascript": { language: "javascript", version: "18.15.0" },
@@ -519,9 +307,8 @@ async function executeCodePiston(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.9.1-hardened"
+        "User-Agent": "APlusGPT-Worker/1.9.2"
       },
-      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         language: target.language,
         version: target.version,
@@ -544,7 +331,7 @@ async function executeCodePiston(language, code) {
     if (!out.stdout && !out.stderr && (out.exitCode === -1 || out.exitCode === 0)) {
       return await executeCodeWandbox(language, code);
     }
-    return limitExecutionOutput(out);
+    return out;
   } catch (err) {
     return await executeCodeWandbox(language, code);
   }
@@ -560,8 +347,7 @@ async function executeCodeWandbox(language, code) {
 
   try {
     const listResp = await fetch("https://wandbox.org/api/list.json", {
-      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.1-hardened" },
-      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS)
+      headers: { "accept": "application/json", "user-agent": "APlusGPT-Worker/1.9.2" }
     });
     if (!listResp.ok) return await executeCodeJudge0(language, code);
 
@@ -589,9 +375,8 @@ async function executeCodeWandbox(language, code) {
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "APlusGPT-Worker/1.9.1-hardened"
+        "User-Agent": "APlusGPT-Worker/1.9.2"
       },
-      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         compiler: picked.name,
         code: finalCode,
@@ -610,14 +395,14 @@ async function executeCodeWandbox(language, code) {
       return await executeCodeJudge0(language, code);
     }
 
-    return limitExecutionOutput({
+    return {
       stdout: data.program_output || "",
       stderr,
       exitCode: statusNum,
       language: lang,
       version: picked.name,
       engine: "wandbox"
-    });
+    };
   } catch (err) {
     return await executeCodeJudge0(language, code);
   }
@@ -644,7 +429,6 @@ async function executeCodeJudge0(language, code) {
     const resp = await fetch("https://ce.judge0.com/submissions?wait=true", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      signal: AbortSignal.timeout(EXECUTION_PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         language_id: langId,
         source_code: String(code || ""),
@@ -660,14 +444,14 @@ async function executeCodeJudge0(language, code) {
     const statusDesc = data?.status?.description || "";
     const isCompileErr = /Compilation Error/i.test(statusDesc);
 
-    return limitExecutionOutput({
+    return {
       stdout: data.stdout || "",
       stderr: isCompileErr ? (data.compile_output || data.stderr || "") : (data.stderr || data.compile_output || ""),
       exitCode: isCompileErr ? 1 : (data.exit_code ?? -1),
       language: lang,
       version: "Judge0 CE",
       engine: "judge0"
-    });
+    };
   } catch (err) {
     return { stdout: "", stderr: `Judge0 execution error: ${err.message}`, exitCode: -1, language: lang, version: "Judge0 CE", engine: "judge0" };
   }
@@ -677,13 +461,28 @@ async function executeCodeJudge0(language, code) {
    WEBSITE READING (Direct + r.jina.ai proxy fallback)
 ================================ */
 
+async function fetchPublicUrlWithRedirects(raw, options = {}, maxRedirects = 5) {
+  let current = safeUrl(raw);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    // Validate every destination, not just the original URL.
+    current = safeUrl(current.toString());
+    const response = await fetch(current.toString(), { ...options, redirect: "manual" });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return { response, finalUrl: current };
+    const location = response.headers.get("location");
+    if (!location) throw new Error("Website redirect did not include a Location header.");
+    if (hop === maxRedirects) throw new Error("Website exceeded the maximum redirect limit.");
+    current = safeUrl(new URL(location, current).toString());
+  }
+  throw new Error("Website redirect limit exceeded.");
+}
+
 async function readWebsite(raw) {
   const url = safeUrl(raw);
   let response = null;
   let usedProxy = false;
 
   try {
-    response = await fetchWithSafeRedirects(url.toString(), {
+    const fetched = await fetchPublicUrlWithRedirects(url.toString(), {
       headers: {
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -693,12 +492,16 @@ async function readWebsite(raw) {
         "sec-fetch-dest": "document",
         "sec-fetch-mode": "navigate",
         "sec-fetch-site": "none",
-        "upgrade-insecure-requests": "1"
+        "upgrade-insecure-requests": "1",
+        "accept-encoding": "identity"
       },
       signal: AbortSignal.timeout(15000)
     });
+    response = fetched.response;
+    url.href = fetched.finalUrl.toString();
   } catch (err) {
-    if (err?.code === "UNSAFE_URL" || err?.code === "REDIRECT_POLICY") throw err;
+    const message = String(err?.message || "");
+    if (/private or reserved|blocked|redirect|location header/i.test(message)) throw err;
     response = null;
   }
 
@@ -706,12 +509,11 @@ async function readWebsite(raw) {
     try {
       usedProxy = true;
       const proxyUrl = "https://r.jina.ai/" + url.toString();
-      response = await fetchWithSafeRedirects(proxyUrl, {
-        headers: { "accept": "text/plain", "user-agent": "APlusGPT-Worker/1.9.1" },
+      response = await fetch(proxyUrl, {
+        headers: { "accept": "text/plain", "user-agent": "APlusGPT-Worker/1.9.2" },
         signal: AbortSignal.timeout(30000)
       });
     } catch (proxyErr) {
-      if (proxyErr?.code === "UNSAFE_URL" || proxyErr?.code === "REDIRECT_POLICY") throw proxyErr;
       throw new Error("Both direct fetch and r.jina.ai proxy failed: " + proxyErr.message);
     }
   }
@@ -723,7 +525,7 @@ async function readWebsite(raw) {
     throw new Error("This URL does not return readable HTML or text.");
   }
 
-  const rawText = await readResponseTextLimited(response, MAX_WEBSITE_BYTES);
+  const rawText = (await response.text()).slice(0, 1000000);
   const title = usedProxy
     ? (rawText.match(/^Title:\s*(.+)$/m) || [])[1] || url.hostname
     : (rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || url.hostname;
@@ -741,7 +543,7 @@ async function wikiApi(language, params) {
   url.searchParams.set("format", "json");
   url.searchParams.set("formatversion", "2");
   const response = await fetch(url.toString(), {
-    headers: { "user-agent": "APlusGPT-Agent/1.9.1", "accept": "application/json" },
+    headers: { "user-agent": "APlusGPT-Agent/1.9.2", "accept": "application/json" },
     signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error(`Wikipedia ${language} returned HTTP ${response.status}.`);
@@ -815,7 +617,7 @@ async function research(env, query) {
   const material = sources.map(s => `SOURCE: ${s.title}\nURL: ${s.url}\n${s.text}`).join("\n\n---\n\n").slice(0, 26000);
 
   const researchSystem = `
-You are A+ GPT Research Assistant (v1.9.1).
+You are A+ GPT Research Assistant (v1.9.2).
 
 MANDATORY RESEARCH STRATEGY (FOLLOW STRICTLY):
 
@@ -944,10 +746,14 @@ async function saveEntry(env, entry) {
 
   const id = String(entry.id);
   const title = String(entry.title || "Untitled");
-  const storedContent = JSON.stringify({ summary: String(entry.summary || ""), fullText: String(entry.fullText || "") });
+  const summary = String(entry.summary || "");
+  const fullText = String(entry.fullText || "");
   const sourceUrl = String(entry.sourceUrl || "");
-  const keywords = JSON.stringify(Array.isArray(entry.keywords) ? entry.keywords : []);
+  const keywordsArray = Array.isArray(entry.keywords) ? entry.keywords : [];
+  const storedContent = JSON.stringify({ summary, fullText });
+  const keywords = JSON.stringify(keywordsArray);
   const createdAt = entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString();
+  if (!Number.isFinite(Date.parse(createdAt))) throw new Error("Knowledge createdAt timestamp is invalid.");
 
   await env.DB.prepare(
     `INSERT INTO knowledge (id,user_id,title,content,source_url,keywords,created_at) VALUES (?,?,?,?,?,?,?)
@@ -956,22 +762,15 @@ async function saveEntry(env, entry) {
   ).bind(id, OWNER_ID, title, storedContent, sourceUrl, keywords, createdAt).run();
 
   const verify = await env.DB.prepare(
-    `SELECT id,user_id,title,content,source_url,keywords,created_at FROM knowledge WHERE id=? AND user_id=?`
+    `SELECT id,user_id,title,content,source_url,keywords,created_at FROM knowledge WHERE id=? AND user_id=? LIMIT 1`
   ).bind(id, OWNER_ID).first();
+  if (!verify) throw new Error("D1 save verification failed: Record not found after write.");
+  const exact = verify.id === id && verify.user_id === OWNER_ID && verify.title === title &&
+    verify.content === storedContent && verify.source_url === sourceUrl &&
+    verify.keywords === keywords && verify.created_at === createdAt;
+  if (!exact) throw new Error("D1 save verification failed: Stored record does not exactly match submitted data.");
 
-  const exactMatch = !!verify &&
-    String(verify.id) === id &&
-    String(verify.user_id) === OWNER_ID &&
-    String(verify.title) === title &&
-    String(verify.content) === storedContent &&
-    String(verify.source_url || "") === sourceUrl &&
-    String(verify.keywords || "[]") === keywords &&
-    String(verify.created_at) === createdAt;
-
-  if (!exactMatch) {
-    throw new Error("D1 save verification failed: stored record did not exactly match the submitted entry.");
-  }
-  return { ...entry, verified: true };
+  return { ...entry, createdAt, verified: true, persistent: true };
 }
 
 /* ================================
@@ -996,18 +795,8 @@ async function prepareLearning(env, source, mode) {
     createdAt: Date.now()
   };
 
-  if (mode === "auto") {
-    const saved = await saveEntry(env, entry);
-    return {
-      saved: saved.verified === true,
-      verified: saved.verified === true,
-      persistent: !!env.DB,
-      entry,
-      answer: saved.verified === true ? `I studied the source, saved it in D1, and verified the record: ${entry.title}` : `I prepared the note, but D1 persistence is unavailable.`,
-      sources: [{ title: source.title, url: source.url }]
-    };
-  }
-
+  // Never write to D1 from an AI-selected or client-supplied "auto" mode.
+  // Saving is only performed by the authenticated /knowledge/save route after owner approval.
   return {
     pendingApproval: true,
     entry,
@@ -1063,7 +852,7 @@ function buildSystemPrompt(context, strategyNote = null) {
     : "";
 
   return `
-You are A+ GPT (v1.9.1), a high-reliability, universal problem-solving AI assistant.
+You are A+ GPT (v1.9.2), a high-reliability, universal problem-solving AI assistant.
 
 5 UNIVERSAL LAWS:
 1. UNIVERSAL VERIFICATION: Double-check all calculations and code syntax.
@@ -1071,15 +860,6 @@ You are A+ GPT (v1.9.1), a high-reliability, universal problem-solving AI assist
 3. EDGE-CASE SANITIZATION: Handle NaN, Infinity, and invalid inputs.
 4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python, EVERY multiplication must use explicit "*". NEVER write "4.0 x x x". Write "4.0 * x * x * x". NEVER put "*" before variable names or type keywords.
 5. GROUNDED HONESTY: Never fake execution or sources. If you cannot run code, state NOT EXECUTED.
-
-D1 DATABASE & SAVING HONESTY (MANDATORY):
-- Ordinary chat and retrieved browser/localStorage knowledge do NOT give you direct access to write to D1.
-- Never claim that a note, file, URL, lesson, or fact was saved permanently unless the backend's actual response for that save operation explicitly contains BOTH saved === true AND verified === true.
-- A prepared summary, a generated knowledge entry, a pending approval, a successful HTTP status, or a browser/localStorage update is NOT proof of D1 persistence.
-- If the actual save response is absent, ambiguous, failed, or lacks either confirmation, say clearly: "NOT SAVED / NOT VERIFIED IN D1."
-- Never invent database row IDs, timestamps, SQL results, row counts, or readback confirmations.
-- For learning from a URL or pasted text, use the /learn approval workflow. Saving is complete only after the user approves and the /knowledge/save operation returns saved === true and verified === true.
-- Clearly distinguish "D1 persistent database" from "browser local knowledge". Never describe browser-local knowledge as cross-device or permanent D1 storage.
 
 COMMANDS & AUTO-EXECUTE PROTOCOL:
 - Whenever you write runnable code, wrap it in \`\`\`java (or python/js) triple backticks.
@@ -1100,7 +880,7 @@ async function handleTask(req, env, body) {
   const message = String(body.instruction || body.message || "").trim().slice(0, 12000);
   if (!message) return json({ error: "Write an instruction first." }, 400);
 
-  const mode = body.mode === "auto" ? "auto" : "approval";
+  const mode = "approval";
   const intent = detectIntent(message);
 
   if (intent.type === "research") {
@@ -1279,7 +1059,7 @@ async function route(req, env) {
         { id: "web-research", name: "Topic research", status: "available", scope: "Hindi and English Wikipedia + strategy-driven source declaration" },
         { id: "website-learning", name: "Website learning", status: "available", scope: "Direct fetch + r.jina.ai proxy fallback for Cloudflare-protected sites" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
-        { id: "text-file-analysis", name: "File analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
+        { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
         { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute + suggestions" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
