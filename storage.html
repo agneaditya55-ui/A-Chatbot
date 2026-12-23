@@ -17,18 +17,18 @@ body{
   margin:0;padding:18px;background:var(--bg);color:var(--txt);
   font:14px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
 }
+header,main,footer{max-width:1100px;margin-left:auto;margin-right:auto}
 header{
-  max-width:1100px;margin:0 auto 18px;
-  display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+  margin-bottom:18px;display:flex;justify-content:space-between;
+  align-items:center;gap:12px;flex-wrap:wrap;
 }
 h1{font-size:23px;margin:0;color:var(--accent)}
+h2{font-size:15px;margin:0 0 12px}
 .sub{font-size:12px;color:var(--muted)}
-main{max-width:1100px;margin:auto}
 .section{
   background:var(--panel);padding:15px;border-radius:13px;
   margin-bottom:13px;border:1px solid var(--line);
 }
-.section h2{font-size:15px;margin:0 0 12px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
 .stat{
   background:var(--panel2);padding:13px;border-radius:10px;
@@ -41,8 +41,6 @@ button{
   padding:10px 13px;font-size:13px;font-weight:700;cursor:pointer;margin:3px;
 }
 button.secondary{background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
-button.danger{background:#552b35;color:#ffdce0;border:1px solid #85404b}
-button:disabled{opacity:.5;cursor:not-allowed}
 input{
   width:100%;padding:11px;background:#0e131d;color:var(--txt);
   border:1px solid var(--line);border-radius:9px;outline:none;
@@ -54,8 +52,8 @@ input{
 }
 .kb-item{border-left:3px solid var(--accent)}
 .item-title{font-weight:700;color:var(--accent);font-size:14px}
-.summary{margin-top:5px;overflow-wrap:anywhere}
-.meta{color:var(--muted);font-size:11px;margin-top:7px}
+.summary{margin-top:5px;overflow-wrap:anywhere;white-space:pre-wrap}
+.meta{color:var(--muted);font-size:11px;margin-top:7px;overflow-wrap:anywhere}
 pre{
   background:#0a0d13;padding:12px;border-radius:9px;overflow:auto;
   max-height:350px;font-size:11px;border:1px solid var(--line);
@@ -70,13 +68,17 @@ pre{
 .bad{color:var(--danger)!important}
 .empty{font-size:12px;color:var(--muted);padding:10px}
 .actions{display:flex;flex-wrap:wrap;gap:5px}
-a{color:var(--blue)}
-footer{max-width:1100px;margin:20px auto;color:var(--muted);font-size:11px}
+a{color:var(--blue);overflow-wrap:anywhere}
+footer{margin-top:20px;color:var(--muted);font-size:11px}
+.warning{
+  border-left:3px solid var(--blue);padding:10px;
+  background:var(--panel2);border-radius:7px;
+}
 @media(max-width:600px){
- body{padding:12px}
- header{align-items:flex-start}
- h1{font-size:20px}
- .section{padding:12px}
+  body{padding:12px}
+  header{align-items:flex-start}
+  h1{font-size:20px}
+  .section{padding:12px}
 }
 </style>
 </head>
@@ -85,10 +87,10 @@ footer{max-width:1100px;margin:20px auto;color:var(--muted);font-size:11px}
 <header>
   <div>
     <h1>🧠 A+ GPT Memory Storage</h1>
-    <div class="sub">Shared memory • Learned knowledge • Chat history • Storage verification</div>
+    <div class="sub">Environment-specific storage inspector</div>
   </div>
   <div class="actions">
-    <button class="secondary" onclick="location.href='index.html'">← Back to A+ GPT</button>
+    <button class="secondary" id="backBtn">← Back to A+ GPT</button>
   </div>
 </header>
 
@@ -96,18 +98,29 @@ footer{max-width:1100px;margin:20px auto;color:var(--muted);font-size:11px}
 
 <section class="section">
   <h2>💾 Storage connection</h2>
-  <div class="status" id="connectionStatus">Checking shared storage...</div>
+  <div class="status" id="connectionStatus">Checking storage...</div>
   <p class="sub" style="margin-top:10px">
-    Storage key: <strong>aplusgpt_shared_memory_v1</strong>
+    Active environment: <strong id="environmentName">Checking...</strong>
+  </p>
+  <p class="sub">
+    Active storage key: <strong id="storageKeyName">Checking...</strong>
   </p>
   <div class="actions">
-    <button onclick="AplusStorage.refresh()">↻ Refresh data</button>
-    <button class="secondary" onclick="AplusStorage.verify()">✓ Verify saved data</button>
-    <button class="secondary" onclick="AplusStorage.downloadJSON()">⇩ Download JSON backup</button>
-    <button class="secondary" onclick="document.getElementById('importInput').click()">⇧ Import JSON backup</button>
-    <input type="file" id="importInput" accept=".json,application/json" hidden>
+    <button id="refreshBtn">↻ Refresh data</button>
+    <button class="secondary" id="verifyBtn">✓ Verify saved data</button>
+    <button class="secondary" id="downloadBtn">⇩ Download JSON backup</button>
   </div>
   <div id="verifyResult" class="sub" style="margin-top:10px"></div>
+</section>
+
+<section class="section">
+  <h2>🔒 Storage safety</h2>
+  <div class="warning">
+    This page is a read-only inspector. It does not modify your A+ GPT data,
+    switch environments, access login sessions, call the Worker, or change D1.
+    Backup import is handled by the main A+ GPT page.
+  </div>
+  <div id="legacyStatus" class="sub" style="margin-top:12px"></div>
 </section>
 
 <section class="section">
@@ -129,274 +142,467 @@ footer{max-width:1100px;margin:20px auto;color:var(--muted);font-size:11px}
 
 <section class="section">
   <h2>👤 Personal memory / facts</h2>
+  <input class="search-box" id="memorySearch" placeholder="Search memory facts...">
   <div id="memoryList"></div>
 </section>
 
 <section class="section">
   <h2>🔍 Raw storage inspector</h2>
-  <p class="sub">Yahan browser ke shared storage mein maujood actual data ka read-back snapshot dikhega.</p>
+  <p class="sub">
+    Sensitive configuration values are hidden. Login tokens and session data
+    are never read by this page.
+  </p>
   <pre id="rawData">Loading...</pre>
 </section>
 
 </main>
 
 <footer>
-  A+ GPT Memory Storage. Data browser ke local storage mein save hota hai.
-  Browser data clear karne, private browsing ya doosre device/browser ka use karne se data unavailable ho sakta hai.
-  Regular JSON backup rakhein.
+  A+ GPT Memory Storage. Data is read from this browser's local storage
+  for the currently selected environment. Browser-local data does not
+  automatically synchronize across devices. Keep regular JSON backups.
 </footer>
 
 <script>
 (function(){
 'use strict';
 
-const KEY='aplusgpt_shared_memory_v1';
-const OLD_APP_KEY='aplusgpt_upgrade_v1';
-const OLD_STORAGE_KEY='aplusgpt_storage_v3';
+const ENV_STORAGE_KEY='aplusgpt_environment_testing_v1';
 
+const ENV_DATA_KEYS={
+  testing:'aplusgpt_data_testing_v1',
+  production:'aplusgpt_data_production_v1'
+};
+
+const LEGACY_KEYS=[
+  'aplusgpt_shared_memory_v1',
+  'aplusgpt_upgrade_v1',
+  'aplusgpt_storage_v3'
+];
+
+let activeEnvironment='testing';
+let activeStorageKey=ENV_DATA_KEYS.testing;
 let data=null;
+let loadError=null;
 
 const $=id=>document.getElementById(id);
 
-function parse(raw){
-  try{return raw?JSON.parse(raw):null}catch(e){return null}
-}
-
-function esc(s){
-  return String(s??'').replace(/[&<>"']/g,c=>({
-    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+function esc(value){
+  return String(value??'').replace(/[&<>"']/g,c=>({
+    '&':'&amp;',
+    '<':'&lt;',
+    '>':'&gt;',
+    '"':'&quot;',
+    "'":'&#39;'
   }[c]));
 }
 
-function normalise(){
-  if(!data||typeof data!=='object')data={};
-  if(!Array.isArray(data.chats))data.chats=[];
-  if(!Array.isArray(data.knowledge))data.knowledge=[];
-  if(!data.memory||typeof data.memory!=='object')data.memory={facts:[],preferences:{}};
-  if(!Array.isArray(data.memory.facts))data.memory.facts=[];
-  if(!data.stats)data.stats={};
-  if(!data.cfg)data.cfg={};
+function safeArray(value){
+  return Array.isArray(value)?value:[];
 }
 
-function readShared(){
-  const raw=localStorage.getItem(KEY);
-  if(!raw)return null;
-  return JSON.parse(raw);
+function safeObject(value){
+  return value&&typeof value==='object'&&!Array.isArray(value)
+    ?value:{};
+}
+
+function parseJSON(raw){
+  try{
+    return raw?JSON.parse(raw):null;
+  }catch(e){
+    return null;
+  }
+}
+
+function readEnvironment(){
+  try{
+    const selected=localStorage.getItem(ENV_STORAGE_KEY);
+    return selected==='production'?'production':'testing';
+  }catch(e){
+    return 'testing';
+  }
+}
+
+function getEnvironmentData(){
+  activeEnvironment=readEnvironment();
+  activeStorageKey=ENV_DATA_KEYS[activeEnvironment];
+
+  $('environmentName').textContent=
+    activeEnvironment.toUpperCase();
+
+  $('storageKeyName').textContent=activeStorageKey;
+
+  const raw=localStorage.getItem(activeStorageKey);
+
+  if(!raw){
+    throw new Error(
+      'No data found for '+activeEnvironment+
+      '. Open the main A+ GPT page and check this environment.'
+    );
+  }
+
+  const parsed=JSON.parse(raw);
+
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)){
+    throw new Error('Stored data has an invalid format.');
+  }
+
+  return parsed;
+}
+
+function normaliseReadOnly(source){
+  const result=safeObject(source);
+
+  return {
+    ...result,
+    chats:safeArray(result.chats),
+    knowledge:safeArray(result.knowledge),
+    memory:{
+      ...safeObject(result.memory),
+      facts:safeArray(safeObject(result.memory).facts),
+      preferences:safeObject(safeObject(result.memory).preferences)
+    },
+    stats:safeObject(result.stats),
+    cfg:safeObject(result.cfg)
+  };
+}
+
+function inspectLegacyKeys(){
+  const results=[];
+
+  LEGACY_KEYS.forEach(key=>{
+    let exists=false;
+    let valid=false;
+
+    try{
+      const raw=localStorage.getItem(key);
+      exists=raw!==null;
+      valid=exists&&parseJSON(raw)!==null;
+    }catch(e){}
+
+    results.push({key,exists,valid});
+  });
+
+  $('legacyStatus').innerHTML=
+    '<strong>Legacy storage inspection (read-only):</strong><br>'+
+    results.map(item=>{
+      const status=!item.exists
+        ?'<span class="sub">Not present</span>'
+        :item.valid
+          ?'<span class="good">Present · valid JSON</span>'
+          :'<span class="bad">Present · invalid JSON</span>';
+
+      return esc(item.key)+': '+status;
+    }).join('<br>')+
+    '<p class="sub">Legacy data is not automatically imported, modified or deleted.</p>';
 }
 
 function load(){
   try{
-    data=readShared();
+    data=normaliseReadOnly(getEnvironmentData());
+    loadError=null;
 
-    if(!data){
-      const oldApp=parse(localStorage.getItem(OLD_APP_KEY))||{};
-      const oldStorage=parse(localStorage.getItem(OLD_STORAGE_KEY))||{};
+    $('connectionStatus').innerHTML=
+      '<strong class="good">Connected</strong> — '+
+      esc(activeEnvironment.toUpperCase())+
+      ' browser storage loaded successfully.';
 
-      data={
-        version:1,
-        cfg:oldApp.cfg||{},
-        chats:oldApp.chats||oldStorage.chats||[],
-        currentId:oldApp.currentId||oldStorage.currentId||'',
-        knowledge:[...(oldApp.knowledge||[]),...(oldStorage.knowledge||[])],
-        memory:oldStorage.memory||{facts:[],preferences:{}},
-        stats:oldStorage.stats||{}
-      };
-
-      // Do not silently overwrite anything: initialize only when no shared key exists.
-      normalise();
-      const serialized=JSON.stringify(data);
-      localStorage.setItem(KEY,serialized);
-      if(localStorage.getItem(KEY)!==serialized){
-        throw new Error('Initial shared storage write could not be verified.');
-      }
-    }
-
-    normalise();
-    return true;
-  }catch(e){
-    console.error(e);
-    $('connectionStatus').innerHTML='<strong class="bad">Storage error:</strong> '+esc(e.message);
-    return false;
-  }
-}
-
-function refresh(){
-  try{
-    const latest=readShared();
-    if(!latest)throw new Error('Shared storage key not found. Open index.html first.');
-    data=latest;
-    normalise();
+    inspectLegacyKeys();
     render();
-    $('connectionStatus').innerHTML='<strong class="good">Connected</strong> — shared browser storage loaded successfully.';
     return true;
+
   }catch(e){
-    $('connectionStatus').innerHTML='<strong class="bad">Read failed:</strong> '+esc(e.message);
+    data=null;
+    loadError=e;
+
+    $('connectionStatus').innerHTML=
+      '<strong class="bad">Storage unavailable:</strong> '+
+      esc(e.message);
+
+    $('stats').innerHTML='';
+    $('kbList').innerHTML='<div class="empty">Data unavailable.</div>';
+    $('chatsList').innerHTML='<div class="empty">Data unavailable.</div>';
+    $('memoryList').innerHTML='<div class="empty">Data unavailable.</div>';
+    $('rawData').textContent='Unable to read active environment storage.';
+
+    inspectLegacyKeys();
     return false;
   }
 }
 
 function verify(){
+  const checks=[];
+
   try{
-    const raw=localStorage.getItem(KEY);
-    if(!raw)throw new Error('No shared data found.');
+    const currentEnvironment=readEnvironment();
+    const currentKey=ENV_DATA_KEYS[currentEnvironment];
+    const raw=localStorage.getItem(currentKey);
+
+    checks.push(['Environment selector readable',true]);
+    checks.push(['Environment is valid',!!ENV_DATA_KEYS[currentEnvironment]]);
+    checks.push(['Active storage key exists',raw!==null]);
+
+    if(raw===null){
+      throw new Error('Active environment storage key does not exist.');
+    }
+
     const parsed=JSON.parse(raw);
 
-    const checks=[
-      ['Storage key exists',true],
-      ['JSON can be parsed',!!parsed],
-      ['Chat history is an array',Array.isArray(parsed.chats)],
-      ['Knowledge is an array',Array.isArray(parsed.knowledge)],
-      ['Memory object exists',!!parsed.memory],
-      ['Statistics object exists',!!parsed.stats]
-    ];
+    checks.push(['Stored JSON can be parsed',!!parsed]);
+    checks.push(['Chat history is an array',Array.isArray(parsed.chats)]);
+    checks.push(['Knowledge is an array',Array.isArray(parsed.knowledge)]);
+    checks.push(['Memory object exists',!!parsed.memory&&typeof parsed.memory==='object']);
+    checks.push(['Statistics object exists',!!parsed.stats&&typeof parsed.stats==='object']);
 
-    const passed=checks.filter(x=>x[1]).length;
+    const passed=checks.filter(item=>item[1]).length;
+
     $('verifyResult').innerHTML=
-      '<strong class="'+(passed===checks.length?'good':'bad')+'">'+passed+'/'+checks.length+' checks passed</strong><br>'+
-      checks.map(x=>(x[1]?'✓ ':'✗ ')+esc(x[0])).join('<br>');
-
-    $('connectionStatus').innerHTML=
       '<strong class="'+(passed===checks.length?'good':'bad')+'">'+
-      (passed===checks.length?'Storage connected and verified':'Storage verification incomplete')+
-      '</strong>';
+      passed+'/'+checks.length+' checks passed</strong><br>'+
+      checks.map(item=>
+        (item[1]?'✓ ':'✗ ')+esc(item[0])
+      ).join('<br>');
 
-    data=parsed;
-    normalise();
-    render();
-    return passed===checks.length;
-  }catch(e){
-    $('verifyResult').innerHTML='<span class="bad">Verification failed: '+esc(e.message)+'</span>';
-    return false;
-  }
-}
-
-function save(){
-  try{
-    normalise();
-    const serialized=JSON.stringify(data);
-    localStorage.setItem(KEY,serialized);
-    const check=localStorage.getItem(KEY);
-    if(check!==serialized)throw new Error('Read-back verification failed.');
-    const parsed=JSON.parse(check);
-    if(!Array.isArray(parsed.chats)||!Array.isArray(parsed.knowledge)){
-      throw new Error('Stored data structure is invalid.');
+    if(passed===checks.length){
+      $('connectionStatus').innerHTML=
+        '<strong class="good">Storage verified successfully.</strong>';
     }
-    return true;
+
+    load();
+    return passed===checks.length;
+
   }catch(e){
-    console.error(e);
-    alert('Storage save failed: '+e.message);
+    $('verifyResult').innerHTML=
+      '<span class="bad">Verification failed: '+esc(e.message)+'</span>';
     return false;
   }
-}
-
-function searchKnowledge(query){
-  const q=String(query||'').toLowerCase().trim();
-  if(!q)return data.knowledge||[];
-  const words=q.split(/\s+/).filter(w=>w.length>1);
-  return (data.knowledge||[]).map(k=>{
-    const title=k.title||k.topic||'';
-    const summary=k.summary||k.fullText||'';
-    const keywords=(k.keywords||[]).join(' ');
-    const hay=(title+' '+summary+' '+keywords).toLowerCase();
-    let score=0;
-    words.forEach(w=>{
-      if(hay.includes(w))score++;
-      if(title.toLowerCase().includes(w))score+=3;
-    });
-    return {item:k,score};
-  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).map(x=>x.item);
 }
 
 function renderStats(){
-  const s=data.stats||{};
+  const stats=data.stats||{};
+
   const items=[
-    ['topicsLearned',s.topicsLearned??data.knowledge.length],
-    ['learnCount',s.learnCount||0],
-    ['researchCount',s.researchCount||0],
-    ['messagesTotal',s.messagesTotal||0],
+    ['topicsLearned',stats.topicsLearned??data.knowledge.length],
+    ['learnCount',stats.learnCount??0],
+    ['researchCount',stats.researchCount??0],
+    ['messagesTotal',stats.messagesTotal??0],
     ['savedChats',data.chats.length],
-    ['knowledgeEntries',data.knowledge.length]
+    ['knowledgeEntries',data.knowledge.length],
+    ['memoryFacts',data.memory.facts.length]
   ];
-  $('stats').innerHTML=items.map(x=>`
+
+  $('stats').innerHTML=items.map(item=>`
     <div class="stat">
-      <div class="value">${Number(x[1])||0}</div>
-      <div class="label">${esc(x[0])}</div>
-    </div>`).join('');
+      <div class="value">${Number(item[1])||0}</div>
+      <div class="label">${esc(item[0])}</div>
+    </div>
+  `).join('');
+}
+
+function knowledgeText(item){
+  return [
+    item.title,
+    item.topic,
+    item.summary,
+    item.content,
+    item.fullText,
+    item.source_url,
+    safeArray(item.keywords).join(' ')
+  ].filter(Boolean).join(' ');
 }
 
 function renderKnowledge(){
-  const q=$('kbSearch').value;
-  const items=searchKnowledge(q);
+  if(!data)return;
+
+  const query=$('kbSearch').value.trim().toLowerCase();
+
+  const items=data.knowledge.filter(item=>
+    knowledgeText(item).toLowerCase().includes(query)
+  );
+
   if(!items.length){
-    $('kbList').innerHTML='<div class="empty">No saved knowledge found. A+ GPT mein research ya learning karke knowledge save karo.</div>';
+    $('kbList').innerHTML=
+      '<div class="empty">No matching saved knowledge found.</div>';
     return;
   }
 
-  $('kbList').innerHTML=items.slice().reverse().map(k=>{
-    const title=k.title||k.topic||'Untitled knowledge';
-    const summary=k.summary||k.fullText||'No summary available.';
-    const sources=k.sources||[];
-    const keywords=k.keywords||[];
-    const date=k.updatedAt||k.learnedAt||k.savedAt;
+  $('kbList').innerHTML=items.slice().reverse().map(item=>{
+    const title=item.title||item.topic||'Untitled knowledge';
+    const content=item.summary||item.content||item.fullText||'No summary available.';
+    const keywords=safeArray(item.keywords);
+    const sourceUrl=typeof item.source_url==='string'?item.source_url:'';
+    const date=item.updatedAt||item.learnedAt||item.created_at||item.savedAt;
 
-    return `<div class="kb-item">
-      <div class="item-title">📚 ${esc(title)}</div>
-      <div class="summary">${esc(String(summary).slice(0,700))}${String(summary).length>700?'...':''}</div>
-      <div class="meta">
-        ${sources.length} sources · ${esc(keywords.slice(0,8).join(', '))}
-        ${date?' · '+esc(new Date(date).toLocaleString()):''}
+    let sourceLink='';
+
+    if(sourceUrl){
+      try{
+        const url=new URL(sourceUrl);
+        if(url.protocol==='http:'||url.protocol==='https:'){
+          sourceLink='<div class="meta">Source: <a href="'+
+            esc(url.href)+'" target="_blank" rel="noopener noreferrer">'+
+            esc(url.href)+'</a></div>';
+        }
+      }catch(e){}
+    }
+
+    return `
+      <div class="kb-item">
+        <div class="item-title">📚 ${esc(title)}</div>
+        <div class="summary">${esc(String(content).slice(0,900))}${String(content).length>900?'...':''}</div>
+        <div class="meta">
+          ${esc(keywords.slice(0,10).join(', '))}
+          ${date?' · '+esc(formatDate(date)):''}
+        </div>
+        ${sourceLink}
       </div>
-      ${sources.length?'<div class="meta">'+sources.slice(0,5).map(s=>
-        s.url?'<a target="_blank" rel="noopener noreferrer" href="'+esc(s.url)+'">'+esc(s.title||s.url)+'</a>':''
-      ).join(' · ')+'</div>':''}
-    </div>`;
+    `;
   }).join('');
 }
 
-function renderChats(){
-  const q=$('chatSearch').value.trim().toLowerCase();
-  const chats=(data.chats||[]).filter(c=>{
-    if(!q)return true;
-    return String(c.title||'').toLowerCase().includes(q)||
-      (c.messages||[]).some(m=>String(m.content||'').toLowerCase().includes(q));
+function formatDate(value){
+  try{
+    const date=typeof value==='number'
+      ?new Date(value)
+      :new Date(value);
+
+    return Number.isNaN(date.getTime())
+      ?String(value)
+      :date.toLocaleString();
+  }catch(e){
+    return String(value);
+  }
+}
+
+function chatMatches(chat,query){
+  if(!query)return true;
+
+  const title=String(chat.title||'').toLowerCase();
+
+  if(title.includes(query))return true;
+
+  return safeArray(chat.messages).some(message=>{
+    const content=typeof message.content==='string'
+      ?message.content
+      :JSON.stringify(message.content??'');
+
+    return content.toLowerCase().includes(query);
   });
+}
+
+function renderChats(){
+  if(!data)return;
+
+  const query=$('chatSearch').value.trim().toLowerCase();
+
+  const chats=data.chats.filter(chat=>
+    chatMatches(chat,query)
+  );
 
   if(!chats.length){
-    $('chatsList').innerHTML='<div class="empty">No saved chats found.</div>';
+    $('chatsList').innerHTML=
+      '<div class="empty">No matching saved chats found.</div>';
     return;
   }
 
-  $('chatsList').innerHTML=chats.slice().sort((a,b)=>
-    (b.updatedAt||0)-(a.updatedAt||0)
-  ).map(c=>`
-    <div class="chat-item">
-      <div class="item-title">💬 ${esc(c.title||'Untitled chat')}</div>
-      <div class="meta">${(c.messages||[]).length} messages · ID: ${esc(c.id||'')}</div>
-      <div class="summary">${esc((c.messages||[]).slice(-1)[0]?.content?.slice(0,180)||'Empty chat')}</div>
-    </div>`).join('');
+  $('chatsList').innerHTML=chats.slice().sort((a,b)=>{
+    return (Number(b.updatedAt)||0)-(Number(a.updatedAt)||0);
+  }).map(chat=>{
+    const messages=safeArray(chat.messages);
+    const last=messages[messages.length-1];
+    const preview=last
+      ?(typeof last.content==='string'?last.content:JSON.stringify(last.content))
+      :'Empty chat';
+
+    return `
+      <div class="chat-item">
+        <div class="item-title">💬 ${esc(chat.title||'Untitled chat')}</div>
+        <div class="meta">
+          ${messages.length} messages · ID: ${esc(chat.id||'')}
+        </div>
+        <div class="summary">${esc(String(preview).slice(0,250))}</div>
+      </div>
+    `;
+  }).join('');
 }
 
 function renderMemory(){
-  const mem=data.memory||{};
-  const facts=mem.facts||[];
+  if(!data)return;
+
+  const query=$('memorySearch').value.trim().toLowerCase();
+
+  const facts=data.memory.facts.filter(fact=>{
+    const text=(
+      String(fact.key||fact.name||'')+' '+
+      (typeof fact.value==='string'
+        ?fact.value
+        :JSON.stringify(fact.value??''))
+    ).toLowerCase();
+
+    return text.includes(query);
+  });
+
   if(!facts.length){
-    $('memoryList').innerHTML='<div class="empty">Abhi koi personal fact save nahi hua. Future versions mein facts management aur recall ko expand karenge.</div>';
-  }else{
-    $('memoryList').innerHTML=facts.map(f=>`
-      <div class="fact-item">
-        <div class="item-title">${esc(f.key||f.name||'Memory fact')}</div>
-        <div class="summary">${esc(typeof f.value==='string'?f.value:JSON.stringify(f.value))}</div>
-        <div class="meta">${f.ts?new Date(f.ts).toLocaleString():''}</div>
-      </div>`).join('');
+    $('memoryList').innerHTML=
+      '<div class="empty">No matching memory facts found.</div>';
+    return;
   }
+
+  $('memoryList').innerHTML=facts.map(fact=>{
+    const value=typeof fact.value==='string'
+      ?fact.value
+      :JSON.stringify(fact.value??'');
+
+    return `
+      <div class="fact-item">
+        <div class="item-title">${esc(fact.key||fact.name||'Memory fact')}</div>
+        <div class="summary">${esc(value)}</div>
+        <div class="meta">${fact.ts?formatDate(fact.ts):''}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+function redactSensitive(source){
+  const copy=JSON.parse(JSON.stringify(source));
+
+  if(copy.cfg&&typeof copy.cfg==='object'){
+    if(Object.prototype.hasOwnProperty.call(copy.cfg,'externalKey')){
+      copy.cfg.externalKey='[REDACTED]';
+    }
+
+    if(Object.prototype.hasOwnProperty.call(copy.cfg,'apiKey')){
+      copy.cfg.apiKey='[REDACTED]';
+    }
+
+    if(Object.prototype.hasOwnProperty.call(copy.cfg,'token')){
+      copy.cfg.token='[REDACTED]';
+    }
+  }
+
+  return copy;
 }
 
 function renderRaw(){
-  $('rawData').textContent=JSON.stringify(data,null,2);
+  if(!data)return;
+
+  try{
+    const safeData=redactSensitive(data);
+
+    $('rawData').textContent=JSON.stringify({
+      environment:activeEnvironment,
+      storageKey:activeStorageKey,
+      data:safeData
+    },null,2);
+
+  }catch(e){
+    $('rawData').textContent='Could not display storage snapshot safely.';
+  }
 }
 
 function render(){
   if(!data)return;
+
   renderStats();
   renderKnowledge();
   renderChats();
@@ -404,162 +610,56 @@ function render(){
   renderRaw();
 }
 
-function downloadBlob(blob,name){
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;
-  a.download=name;
-  a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-
 function downloadJSON(){
-  const latest=readShared();
-  if(!latest){
-    alert('No shared data found.');
-    return;
-  }
-  downloadBlob(
-    new Blob([JSON.stringify(latest,null,2)],{type:'application/json'}),
-    'aplus-gpt-backup-'+Date.now()+'.json'
-  );
-}
-
-function importJSON(file){
-  const reader=new FileReader();
-  reader.onload=()=>{
-    try{
-      const imported=JSON.parse(reader.result);
-      if(!Array.isArray(imported.chats)&&!Array.isArray(imported.knowledge)){
-        throw new Error('Invalid A+ GPT backup format.');
-      }
-
-      if(!confirm('Import backup? Existing data will be merged, not deleted.'))return;
-
-      const current=readShared()||{};
-      const merged={
-        ...current,
-        ...imported,
-        chats:[...(imported.chats||[]),...(current.chats||[])],
-        knowledge:[...(imported.knowledge||[]),...(current.knowledge||[])],
-        memory:{
-          ...(imported.memory||{}),
-          ...(current.memory||{}),
-          facts:[
-            ...((imported.memory||{}).facts||[]),
-            ...((current.memory||{}).facts||[])
-          ]
-        },
-        stats:{
-          ...(imported.stats||{}),
-          ...(current.stats||{})
-        }
-      };
-
-      // Deduplicate chat IDs and knowledge records.
-      const seenChats=new Set();
-      merged.chats=merged.chats.filter(c=>{
-        const id=String(c.id||'');
-        if(!id||seenChats.has(id))return false;
-        seenChats.add(id);
-        return true;
-      });
-
-      const seenKnowledge=new Set();
-      merged.knowledge=merged.knowledge.filter(k=>{
-        const id=String(k.id||'');
-        const key=id||String(k.title||k.topic||'')+'|'+String(k.summary||'');
-        if(seenKnowledge.has(key))return false;
-        seenKnowledge.add(key);
-        return true;
-      });
-
-      data=merged;
-      normalise();
-      if(!save())throw new Error('Could not verify imported data.');
-      render();
-      verify();
-      alert('Backup imported. Shared storage read-back verification succeeded.');
-    }catch(e){
-      alert('Import failed: '+e.message);
-    }
-  };
-  reader.readAsText(file);
-}
-
-window.AplusStorage={
-  refresh:refresh,
-  verify:verify,
-  save:save,
-  getData:function(){return data;},
-  get:function(k){return data?.[k];},
-  set:function(k,v){data[k]=v;save();render();return v;},
-  rememberFact:function(key,value){
-    normalise();
-    const k=String(key||'').toLowerCase().trim();
-    if(!k)return false;
-    const found=data.memory.facts.find(f=>f.key===k);
-    if(found){found.value=value;found.ts=Date.now();}
-    else data.memory.facts.push({key:k,value:value,ts:Date.now()});
-    save();render();return true;
-  },
-  recallFact:function(key){
-    const k=String(key||'').toLowerCase().trim();
-    return data?.memory?.facts?.find(f=>f.key===k)?.value??null;
-  },
-  forgetFact:function(key){
-    const k=String(key||'').toLowerCase().trim();
-    const before=data.memory.facts.length;
-    data.memory.facts=data.memory.facts.filter(f=>f.key!==k);
-    save();render();
-    return data.memory.facts.length<before;
-  },
-  searchKnowledge:searchKnowledge,
-  getKnowledge:function(){return data?.knowledge||[];},
-  addKnowledge:function(topic,summary,sources,keywords,fullText){
-    const title=String(topic||'Untitled knowledge');
-    const entry={
-      id:'kb_'+Date.now(),
-      title,
-      topic:title,
-      summary:summary||'',
-      sources:sources||[],
-      keywords:keywords||[],
-      fullText:fullText||'',
-      learnedAt:Date.now(),
-      updatedAt:Date.now()
+  try{
+    const latest=getEnvironmentData();
+    const backup={
+      ...latest,
+      version:2,
+      environment:activeEnvironment,
+      exportedAt:new Date().toISOString()
     };
-    data.knowledge.push(entry);
-    data.stats.learnCount=(data.stats.learnCount||0)+1;
-    data.stats.topicsLearned=data.knowledge.length;
-    save();render();
-    return entry;
-  },
-  removeKnowledge:function(id){
-    data.knowledge=data.knowledge.filter(k=>k.id!==id);
-    data.stats.topicsLearned=data.knowledge.length;
-    save();render();
-  },
-  downloadJSON:downloadJSON,
-  reset:function(){
-    alert('Safety lock: Reset is disabled in this version. Export a backup before making any manual changes.');
+
+    const blob=new Blob(
+      [JSON.stringify(backup,null,2)],
+      {type:'application/json'}
+    );
+
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement('a');
+
+    anchor.href=url;
+    anchor.download=
+      'aplus-gpt-'+activeEnvironment+'-backup-'+Date.now()+'.json';
+
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    setTimeout(()=>URL.revokeObjectURL(url),1500);
+
+    $('verifyResult').innerHTML=
+      '<span class="good">Backup download started. Storage was not modified.</span>';
+
+  }catch(e){
+    alert('Backup export failed: '+e.message);
   }
-};
+}
+
+$('backBtn').addEventListener('click',()=>{
+  location.href='index.html';
+});
+
+$('refreshBtn').addEventListener('click',load);
+$('verifyBtn').addEventListener('click',verify);
+$('downloadBtn').addEventListener('click',downloadJSON);
 
 $('kbSearch').addEventListener('input',renderKnowledge);
 $('chatSearch').addEventListener('input',renderChats);
-$('importInput').addEventListener('change',e=>{
-  const file=e.target.files?.[0];
-  if(file)importJSON(file);
-  e.target.value='';
-});
+$('memorySearch').addEventListener('input',renderMemory);
 
-if(load()){
-  render();
-  verify();
-}else{
-  $('rawData').textContent='Unable to read shared data.';
-}
+load();
+
 })();
 </script>
 </body>
