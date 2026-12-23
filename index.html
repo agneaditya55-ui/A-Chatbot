@@ -270,7 +270,12 @@ button:disabled{opacity:.4;cursor:not-allowed}
         <label><input type="radio" name="learnMode" value="approval" checked> Ask before saving (required)</label>
       </div>
     </div>
-    <p class="notice">Worker secrets stay on server. Learning always requires your approval before D1 saving. External API key stays in this browser and is excluded from exported backups.</p>
+    <div class="field" id="legacyImportField" hidden>
+      <label>Old shared browser data</label>
+      <p class="notice">Purana shared data alag se preserve hai. Agar tum chaho, ise sirf TESTING storage mein merge kar sakte ho. Production mein legacy data import nahi hoga.</p>
+      <button class="secondary" id="importLegacyBtn" type="button">Import old data into Testing</button>
+    </div>
+    <p class="notice">Testing aur Production ke chats, browser knowledge, memory aur settings alag-alag save hote hain. Worker secrets stay on server. Learning always requires your approval before D1 saving. External API key stays in this browser and is excluded from exported backups.</p>
     <div class="dialog-foot">
       <button class="secondary" id="closeSettings">Cancel</button>
       <button id="saveSettings">Save settings</button>
@@ -293,9 +298,14 @@ button:disabled{opacity:.4;cursor:not-allowed}
 (()=>{'use strict';
 
 const $=id=>document.getElementById(id);
+// Legacy keys are read-only. They are never overwritten or deleted by this build.
 const SHARED_KEY='aplusgpt_shared_memory_v1';
 const OLD_APP_KEY='aplusgpt_upgrade_v1';
 const OLD_STORAGE_KEY='aplusgpt_storage_v3';
+const ENV_DATA_KEYS=Object.freeze({
+  testing:'aplusgpt_data_testing_v1',
+  production:'aplusgpt_data_production_v1'
+});
 const API_ENVIRONMENTS=Object.freeze({
   testing:'https://aplus-gpt-api-test.agneaditya55.workers.dev',
   production:'https://aplus-gpt-api.agneaditya55.workers.dev'
@@ -340,34 +350,58 @@ function applyEnvironmentUI(){
   cfg.apiUrl=apiBase();
   if($('apiUrl'))$('apiUrl').value=cfg.apiUrl;
 }
-function clearAllEnvironmentSessions(){
-  try{
-    for(const env of ['testing','production']){
-      sessionStorage.removeItem(sessionTokenKey(env));
-      sessionStorage.removeItem(sessionExpiryKey(env));
-    }
-  }catch{}
+function environmentDataKey(env=activeEnvironment){
+  return ENV_DATA_KEYS[env==='production'?'production':'testing'];
 }
 function setEnvironment(value){
   const next=value==='production'?'production':'testing';
   if(next===activeEnvironment){applyEnvironmentUI();return;}
+
   const warning=next==='production'
-    ?'Switch to PRODUCTION? This connects to the LIVE Worker and LIVE D1 database. Do not use this mode for testing or saving test data.'
-    :'Switch to TESTING / SANDBOX? This connects only to the test Worker and test D1 database.';
+    ?'Switch to PRODUCTION? This connects to the LIVE Worker and LIVE D1 database. Testing and Production browser data remain separate.'
+    :'Switch to TESTING / SANDBOX? This connects only to the test Worker and test D1 database. Testing and Production browser data remain separate.';
   if(!confirm(warning)){applyEnvironmentUI();return;}
-  authToken='';authExpiresAt=0;
-  clearAllEnvironmentSessions();
+
+  // Save and verify the current environment before changing the active one.
+  if(!saveAll()){
+    alert('Environment switch cancelled: current environment data could not be saved and verified.');
+    applyEnvironmentUI();
+    return;
+  }
+
+  // Keep both environment-specific sessionStorage tokens intact.
+  // Only clear the in-memory token; restoreSession() will validate the target environment token.
+  const previousEnvironment=activeEnvironment;
+  authToken='';
+  authExpiresAt=0;
   activeEnvironment=next;
   try{localStorage.setItem(ENV_STORAGE_KEY,activeEnvironment);}catch{}
+
   applyEnvironmentUI();
+  loadAll();
+  if(!saveAll()){
+    // Roll back the selector and in-memory data if the target environment cannot initialize.
+    activeEnvironment=previousEnvironment;
+    try{localStorage.setItem(ENV_STORAGE_KEY,activeEnvironment);}catch{}
+    applyEnvironmentUI();
+    loadAll();
+    render();
+    checkHealth();
+    restoreSession();
+    alert('Environment switch cancelled: the target environment storage could not be saved and verified. Your previous environment has been restored.');
+    return;
+  }
+  render();
   $('appShell').style.display='none';
   $('authScreen').style.display='flex';
   $('loginPassword').value='';
-  $('loginError').textContent='Environment changed. Sign in again.';
+  $('loginError').textContent='Environment changed. Checking this environment session…';
   $('loginBtn').disabled=false;
   $('loginBtn').textContent='Unlock A+ GPT';
   setStatus('sign in required');
+  updateLegacyImportUI();
   checkHealth();
+  restoreSession();
 }
 
 function normaliseMessage(m){
@@ -400,38 +434,129 @@ function mergeUnique(list){
   });
 }
 function loadAll(){
-  const shared=safeParse(localStorage.getItem(SHARED_KEY))||{};
-  const oldApp=safeParse(localStorage.getItem(OLD_APP_KEY))||{};
-  const oldStorage=safeParse(localStorage.getItem(OLD_STORAGE_KEY))||{};
-  cfg={...cfg,...(shared.cfg||{}),...(oldApp.cfg||{})};
+  const saved=safeParse(localStorage.getItem(environmentDataKey()))||{};
+  cfg={...cfg,...(saved.cfg||{})};
   cfg.apiUrl=apiBase();
   cfg.learnMode='approval';
-  const allChats=[...(shared.chats||[]),...(oldApp.chats||[]),...(oldStorage.chats||[])].map(normaliseChat);
-  chats=mergeUnique(allChats);
+
+  const savedChats=Array.isArray(saved.chats)?saved.chats:[];
+  chats=mergeUnique(savedChats.map(normaliseChat));
   if(!chats.length)chats=[normaliseChat({id:makeId(),title:'New chat',messages:[]},0)];
-  currentId=shared.currentId||oldApp.currentId||chats[0].id;
+  currentId=saved.currentId||chats[0].id;
   if(!chats.some(c=>c.id===currentId))currentId=chats[0].id;
   current=chats.find(c=>c.id===currentId)?.messages||[];
-  knowledge=mergeUnique([
-    ...(shared.knowledge||[]),
-    ...(oldApp.knowledge||[]),
-    ...(oldStorage.knowledge||[])
-  ]);
-  memory={...(oldStorage.memory||{}),...(shared.memory||{})};
+
+  knowledge=mergeUnique(Array.isArray(saved.knowledge)?saved.knowledge:[]);
+  memory={facts:[],...(saved.memory||{})};
   if(!Array.isArray(memory.facts))memory.facts=[];
-  stats={...(oldStorage.stats||{}),...(shared.stats||{})};
+  stats={...(saved.stats||{})};
 }
+
 function activeChat(){return chats.find(c=>c.id===currentId);}
 function saveAll(){
   const c=activeChat();
   if(c){c.messages=current;c.updatedAt=Date.now();}
-  const data={version:1,cfg,chats,currentId,knowledge,memory,stats,updatedAt:new Date().toISOString()};
+  cfg.apiUrl=apiBase();
+  const data={
+    version:2,
+    environment:activeEnvironment,
+    cfg,chats,currentId,knowledge,memory,stats,
+    updatedAt:new Date().toISOString()
+  };
+  const key=environmentDataKey();
   try{
-    localStorage.setItem(SHARED_KEY,JSON.stringify(data));
+    const serialized=JSON.stringify(data);
+    localStorage.setItem(key,serialized);
+    if(localStorage.getItem(key)!==serialized){
+      throw new Error('Environment storage read-back verification failed.');
+    }
     renderKbCount();
     return true;
-  }catch(e){console.error('Storage error:',e);return false;}
+  }catch(e){
+    console.error('Environment storage error:',e);
+    return false;
+  }
 }
+function readLegacyData(){
+  const shared=safeParse(localStorage.getItem(SHARED_KEY))||{};
+  const oldApp=safeParse(localStorage.getItem(OLD_APP_KEY))||{};
+  const oldStorage=safeParse(localStorage.getItem(OLD_STORAGE_KEY))||{};
+  return {
+    chats:[...(Array.isArray(shared.chats)?shared.chats:[]),...(Array.isArray(oldApp.chats)?oldApp.chats:[]),...(Array.isArray(oldStorage.chats)?oldStorage.chats:[])],
+    currentId:shared.currentId||oldApp.currentId||oldStorage.currentId||'',
+    knowledge:[...(Array.isArray(shared.knowledge)?shared.knowledge:[]),...(Array.isArray(oldApp.knowledge)?oldApp.knowledge:[]),...(Array.isArray(oldStorage.knowledge)?oldStorage.knowledge:[])],
+    memory:{
+      ...(oldStorage.memory||{}),
+      ...(shared.memory||{}),
+      facts:[
+        ...(Array.isArray(oldStorage.memory?.facts)?oldStorage.memory.facts:[]),
+        ...(Array.isArray(shared.memory?.facts)?shared.memory.facts:[])
+      ]
+    },
+    stats:{...(oldStorage.stats||{}),...(shared.stats||{})},
+    cfg:{...(shared.cfg||{}),...(oldApp.cfg||{})}
+  };
+}
+function mergeMemoryData(currentMemory={},importedMemory={}){
+  const factsByKey=new Map();
+  const importedFacts=Array.isArray(importedMemory.facts)?importedMemory.facts:[];
+  const currentFacts=Array.isArray(currentMemory.facts)?currentMemory.facts:[];
+  for(const fact of [...importedFacts,...currentFacts]){
+    const key=String(fact?.key||fact?.name||JSON.stringify(fact)).toLowerCase();
+    if(key)factsByKey.set(key,fact);
+  }
+  return {...importedMemory,...currentMemory,facts:[...factsByKey.values()]};
+}
+function hasLegacyData(){
+  try{
+    const d=readLegacyData();
+    return d.chats.length>0||d.knowledge.length>0||
+      (Array.isArray(d.memory.facts)&&d.memory.facts.length>0)||Object.keys(d.stats).length>0||Object.keys(d.cfg).length>0;
+  }catch{return false;}
+}
+function updateLegacyImportUI(){
+  const field=$('legacyImportField');
+  if(!field)return;
+  field.hidden=!(activeEnvironment==='testing'&&hasLegacyData());
+}
+function importLegacyDataToTesting(){
+  if(activeEnvironment!=='testing'){
+    alert('Legacy shared data can only be imported into TESTING.');
+    return;
+  }
+  const legacy=readLegacyData();
+  if(!legacy.chats.length&&!legacy.knowledge.length&&
+     !(Array.isArray(legacy.memory.facts)&&legacy.memory.facts.length)&&!Object.keys(legacy.stats).length){
+    updateLegacyImportUI();
+    alert('No legacy browser data was found.');
+    return;
+  }
+  const ok=confirm('Import old shared browser data into TESTING only? Existing Testing data will be merged. Production data will not be changed. Old shared keys will be preserved and will NOT be deleted.');
+  if(!ok)return;
+
+  const targetWasEmpty=chats.length===1&&chats[0].title==='New chat'&&chats[0].messages.length===0;
+  chats=mergeUnique([...chats,...legacy.chats.map(normaliseChat)]);
+  knowledge=mergeUnique([...knowledge,...legacy.knowledge]);
+
+  memory=mergeMemoryData(memory,legacy.memory);
+  stats={...legacy.stats,...stats};
+  cfg={...cfg,...legacy.cfg};
+  cfg.apiUrl=apiBase();
+  cfg.learnMode='approval';
+
+  if(targetWasEmpty&&legacy.currentId&&chats.some(c=>c.id===legacy.currentId))currentId=legacy.currentId;
+  if(!chats.some(c=>c.id===currentId))currentId=chats[0]?.id||'';
+  current=activeChat()?.messages||[];
+
+  if(!saveAll()){
+    alert('Legacy import could not be verified in Testing storage. The old shared keys remain untouched.');
+    return;
+  }
+  render();
+  updateLegacyImportUI();
+  alert('Legacy data merged into TESTING and read-back verified. Original shared keys were preserved.');
+}
+
 function setStatus(text){
   const el=$('statusBackend');
   if(el)el.textContent=text;
@@ -944,6 +1069,7 @@ $('rejectSave').onclick=()=>{
 
 /* ===== SETTINGS / MISC ===== */
 function openSettings(){
+  updateLegacyImportUI();
   $('apiUrl').value=apiBase();$('apiUrl').readOnly=true;
   $('externalEndpoint').value=cfg.externalEndpoint;
   $('externalKey').value=cfg.externalKey;
@@ -961,10 +1087,14 @@ $('saveSettings').onclick=()=>{
   cfg.externalKey=$('externalKey').value;
   cfg.externalModel=$('externalModel').value.trim()||'gpt-4o-mini';
   cfg.learnMode='approval';
-  saveAll();
+  if(!saveAll()){
+    alert('Settings could not be saved and verified.');
+    return;
+  }
   $('settingsModal').classList.remove('open');
   checkHealth();
 };
+$('importLegacyBtn').onclick=importLegacyDataToTesting;
 
 $('attachBtn').onclick=()=>$('fileInput').click();
 $('fileInput').onchange=async e=>{
@@ -979,7 +1109,7 @@ $('fileInput').onchange=async e=>{
 
 $('exportBtn').onclick=()=>{
   const blob=new Blob([
-    JSON.stringify({version:1,exportedAt:new Date().toISOString(),cfg:{...cfg,apiUrl:'',externalKey:''},chats,currentId,knowledge,memory,stats},null,2)
+    JSON.stringify({version:2,environment:activeEnvironment,exportedAt:new Date().toISOString(),cfg:{...cfg,apiUrl:'',externalKey:''},chats,currentId,knowledge,memory,stats},null,2)
   ],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
@@ -993,10 +1123,21 @@ $('importFile').onchange=async e=>{
   if(!f)return;
   try{
     const d=JSON.parse(await f.text());
-    if(Array.isArray(d.chats))chats=mergeUnique([...d.chats.map(normaliseChat),...chats]);
-    if(Array.isArray(d.knowledge))knowledge=mergeUnique([...d.knowledge,...knowledge]);
-    if(d.memory)memory={...memory,...d.memory};
-    if(d.stats)stats={...stats,...d.stats};
+    if(!d||typeof d!=='object'||(!Array.isArray(d.chats)&&!Array.isArray(d.knowledge)&&!d.memory&&!d.stats)){
+      throw Error('This file is not a valid A+ GPT backup.');
+    }
+    const sourceEnvironment=d.environment==='testing'||d.environment==='production'?d.environment:null;
+    if(sourceEnvironment&&sourceEnvironment!==activeEnvironment){
+      const ok=confirm('This backup was created in '+sourceEnvironment.toUpperCase()+' but the active environment is '+activeEnvironment.toUpperCase()+'. Import a COPY into '+activeEnvironment.toUpperCase()+'? Existing data will be merged; the source environment will not be changed.');
+      if(!ok)return;
+    }else{
+      const label=sourceEnvironment?sourceEnvironment.toUpperCase():'an older backup with no environment label';
+      if(!confirm('Import '+label+' backup into '+activeEnvironment.toUpperCase()+'? Existing data will be merged, not deleted.'))return;
+    }
+    if(Array.isArray(d.chats))chats=mergeUnique([...chats,...d.chats.map(normaliseChat)]);
+    if(Array.isArray(d.knowledge))knowledge=mergeUnique([...knowledge,...d.knowledge]);
+    if(d.memory)memory=mergeMemoryData(memory,d.memory);
+    if(d.stats)stats={...d.stats,...stats};
     if(d.cfg){
       const imported={...d.cfg};
       delete imported.apiUrl;
@@ -1006,15 +1147,19 @@ $('importFile').onchange=async e=>{
     cfg.apiUrl=apiBase();
     cfg.learnMode='approval';
     current=activeChat()?.messages||[];
-    saveAll();render();
-    alert('Backup imported.');
+    if(!saveAll())throw Error('Backup import could not be saved and verified.');
+    render();
+    alert('Backup imported into '+activeEnvironment.toUpperCase()+' and read-back verified.');
   }catch(err){
     alert(err.message);
   }
   e.target.value='';
 };
 
-$('storageBtn').onclick=()=>{location.href='storage.html';};
+$('storageBtn').onclick=()=>{
+  const openLegacyView=confirm('The Memory Storage page still uses the old shared-storage format. It may show legacy data only, not the new separate Testing/Production stores. We will update storage.html next. Open the old view anyway?');
+  if(openLegacyView)location.href='storage.html';
+};
 
 /* ===== SIDEBAR ===== */
 function openSidebar(){
@@ -1089,6 +1234,7 @@ try{
   applyEnvironmentUI();
   saveAll();
   render();
+  updateLegacyImportUI();
   checkHealth();
   restoreSession();
 }catch(e){
