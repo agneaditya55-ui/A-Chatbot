@@ -296,6 +296,35 @@ const $=id=>document.getElementById(id);
 const SHARED_KEY='aplusgpt_shared_memory_v1';
 const OLD_APP_KEY='aplusgpt_upgrade_v1';
 const OLD_STORAGE_KEY='aplusgpt_storage_v3';
+const ENV_DATA_PREFIX='aplusgpt_environment_data_v1_';
+const LEGACY_DECISION_KEY='aplusgpt_legacy_migration_decision_v1';
+function environmentDataKey(env=activeEnvironment){return ENV_DATA_PREFIX+(env==='production'?'production':'testing');}
+function hasLegacyData(){return [SHARED_KEY,OLD_APP_KEY,OLD_STORAGE_KEY].some(k=>{try{return !!localStorage.getItem(k);}catch{return false;}});}
+function readLegacyData(){
+  const shared=safeParse(localStorage.getItem(SHARED_KEY))||{};
+  const oldApp=safeParse(localStorage.getItem(OLD_APP_KEY))||{};
+  const oldStorage=safeParse(localStorage.getItem(OLD_STORAGE_KEY))||{};
+  const allChats=[...(shared.chats||[]),...(oldApp.chats||[]),...(oldStorage.chats||[])].map(normaliseChat);
+  const mergedChats=mergeUnique(allChats);
+  const mergedMemory={...(oldStorage.memory||{}),...(shared.memory||{})};
+  if(!Array.isArray(mergedMemory.facts))mergedMemory.facts=[];
+  return {version:2,cfg:{...(shared.cfg||{}),...(oldApp.cfg||{})},chats:mergedChats,currentId:shared.currentId||oldApp.currentId||mergedChats[0]?.id||'',knowledge:mergeUnique([...(shared.knowledge||[]),...(oldApp.knowledge||[]),...(oldStorage.knowledge||[])]),memory:mergedMemory,stats:{...(oldStorage.stats||{}),...(shared.stats||{})},updatedAt:new Date().toISOString()};
+}
+function initialiseLegacyMigration(){
+  if(localStorage.getItem(LEGACY_DECISION_KEY)||!hasLegacyData())return;
+  const testingKey=environmentDataKey('testing');
+  if(!localStorage.getItem(testingKey)){
+    const yes=confirm('A+ GPT found older browser data that was shared by the previous Testing/Production selector. To prevent cross-environment mixing, this old data can be imported into TESTING only. Production will remain separate and empty. Import old chats, Knowledge and memory into Testing now?');
+    if(yes){
+      localStorage.setItem(testingKey,JSON.stringify(readLegacyData()));
+      localStorage.setItem(LEGACY_DECISION_KEY,'imported-to-testing');
+    }else{
+      localStorage.setItem(LEGACY_DECISION_KEY,'kept-legacy-separate');
+    }
+  }else{
+    localStorage.setItem(LEGACY_DECISION_KEY,'testing-already-initialised');
+  }
+}
 const API_ENVIRONMENTS=Object.freeze({
   testing:'https://aplus-gpt-api-test.agneaditya55.workers.dev',
   production:'https://aplus-gpt-api.agneaditya55.workers.dev'
@@ -355,9 +384,12 @@ function setEnvironment(value){
     ?'Switch to PRODUCTION? This connects to the LIVE Worker and LIVE D1 database. Do not use this mode for testing or saving test data.'
     :'Switch to TESTING / SANDBOX? This connects only to the test Worker and test D1 database.';
   if(!confirm(warning)){applyEnvironmentUI();return;}
+  saveAll();
   authToken='';authExpiresAt=0;
   clearAllEnvironmentSessions();
   activeEnvironment=next;
+  loadAll();
+  render();
   try{localStorage.setItem(ENV_STORAGE_KEY,activeEnvironment);}catch{}
   applyEnvironmentUI();
   $('appShell').style.display='none';
@@ -368,9 +400,7 @@ function setEnvironment(value){
   $('loginBtn').textContent='Unlock A+ GPT';
   setStatus('sign in required');
   checkHealth();
-}
-
-function normaliseMessage(m){
+}function normaliseMessage(m){
   if(!m||typeof m!=='object')return null;
   return {
     role:m.role==='user'?'user':'assistant',
@@ -399,39 +429,58 @@ function mergeUnique(list){
     seen.add(key);return true;
   });
 }
+
+/* ===== ENVIRONMENT-ISOLATED DATA ===== */
 function loadAll(){
-  const shared=safeParse(localStorage.getItem(SHARED_KEY))||{};
-  const oldApp=safeParse(localStorage.getItem(OLD_APP_KEY))||{};
-  const oldStorage=safeParse(localStorage.getItem(OLD_STORAGE_KEY))||{};
-  cfg={...cfg,...(shared.cfg||{}),...(oldApp.cfg||{})};
+  const data=safeParse(localStorage.getItem(environmentDataKey()))||{};
+  cfg={...cfg,...(data.cfg||{})};
   cfg.apiUrl=apiBase();
   cfg.learnMode='approval';
-  const allChats=[...(shared.chats||[]),...(oldApp.chats||[]),...(oldStorage.chats||[])].map(normaliseChat);
-  chats=mergeUnique(allChats);
-  if(!chats.length)chats=[normaliseChat({id:makeId(),title:'New chat',messages:[]},0)];
-  currentId=shared.currentId||oldApp.currentId||chats[0].id;
+
+  chats=Array.isArray(data.chats)?data.chats.map(normaliseChat):[];
+  chats=mergeUnique(chats);
+  if(!chats.length){
+    chats=[normaliseChat({id:makeId(),title:'New chat',messages:[]},0)];
+  }
+
+  currentId=data.currentId||chats[0].id;
   if(!chats.some(c=>c.id===currentId))currentId=chats[0].id;
   current=chats.find(c=>c.id===currentId)?.messages||[];
-  knowledge=mergeUnique([
-    ...(shared.knowledge||[]),
-    ...(oldApp.knowledge||[]),
-    ...(oldStorage.knowledge||[])
-  ]);
-  memory={...(oldStorage.memory||{}),...(shared.memory||{})};
+
+  knowledge=mergeUnique(Array.isArray(data.knowledge)?data.knowledge:[]);
+  memory=data.memory&&typeof data.memory==='object'?data.memory:{facts:[]};
   if(!Array.isArray(memory.facts))memory.facts=[];
-  stats={...(oldStorage.stats||{}),...(shared.stats||{})};
+  stats=data.stats&&typeof data.stats==='object'
+    ?data.stats
+    :{messagesTotal:0,researchCount:0,learnCount:0,topicsLearned:0};
 }
-function activeChat(){return chats.find(c=>c.id===currentId);}
+
 function saveAll(){
   const c=activeChat();
   if(c){c.messages=current;c.updatedAt=Date.now();}
-  const data={version:1,cfg,chats,currentId,knowledge,memory,stats,updatedAt:new Date().toISOString()};
+
+  const data={
+    version:2,
+    environment:activeEnvironment,
+    cfg,
+    chats,
+    currentId,
+    knowledge,
+    memory,
+    stats,
+    updatedAt:new Date().toISOString()
+  };
+
   try{
-    localStorage.setItem(SHARED_KEY,JSON.stringify(data));
+    localStorage.setItem(environmentDataKey(),JSON.stringify(data));
     renderKbCount();
     return true;
-  }catch(e){console.error('Storage error:',e);return false;}
+  }catch(e){
+    console.error('Storage error:',e);
+    return false;
+  }
 }
+
 function setStatus(text){
   const el=$('statusBackend');
   if(el)el.textContent=text;
@@ -697,7 +746,7 @@ function intent(q){
     const url=content.match(/https?:\/\/[^\s]+/i)?.[0]
       ?.replace(/[),.;]+$/,'');
 
-    if(url)return {type:'learn',url};
+    if(url)return {type:'learn',url};    if(url)return {type:'learn',url};
     return {type:'learntext',text:content};
   }
 
@@ -779,7 +828,7 @@ async function send(){
       });
     }else if(it.type==='learn_help'){
       out={
-        answer:'Use /learn followed by a website URL or note text. Example: /learn Title: JavaScript TDZ\\nKeywords: JavaScript, let, const\\nContent: let and const variables remain in the temporal dead zone until their declaration is initialized.'
+        answer:'Use /learn followed by a website URL or note text. Example: /learn Title: JavaScript TDZ\nKeywords: JavaScript, let, const\nContent: let and const variables remain in the temporal dead zone until their declaration is initialized.'
       };
     }else if(it.type==='learntext'){
       const note=parseLearningNote(it.text);
@@ -913,7 +962,6 @@ $('approveSave').onclick=async()=>{
     const entry=d.entry||pending.entry;
     if(!entry?.id)throw Error('The Worker returned no saved entry ID.');
 
-    // Independently read the test database after the write; do not trust a success flag alone.
     const snapshot=await fetchD1Snapshot();
     if(!snapshot.persistent||!snapshot.entries.some(item=>item.id===entry.id)){
       throw Error('The saved ID was not found in the D1 read-back. The UI will NOT mark it as saved.');
@@ -977,39 +1025,77 @@ $('fileInput').onchange=async e=>{
   if(attachments.length)$('prompt').placeholder=attachments.length+' file(s) attached';
 };
 
+/* ===== BACKUP EXPORT ===== */
 $('exportBtn').onclick=()=>{
-  const blob=new Blob([
-    JSON.stringify({version:1,exportedAt:new Date().toISOString(),cfg:{...cfg,apiUrl:'',externalKey:''},chats,currentId,knowledge,memory,stats},null,2)
-  ],{type:'application/json'});
+  const backup={
+    version:2,
+    environment:activeEnvironment,
+    exportedAt:new Date().toISOString(),
+    cfg:{...cfg,apiUrl:'',externalKey:''},
+    chats,
+    currentId,
+    knowledge,
+    memory,
+    stats
+  };
+  const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
-  a.download='aplus-gpt-backup.json';
+  a.download='aplus-gpt-'+activeEnvironment+'-backup.json';
   a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 
+/* ===== BACKUP IMPORT ===== */
 $('importBtn').onclick=()=>$('importFile').click();
 $('importFile').onchange=async e=>{
   const f=e.target.files?.[0];
   if(!f)return;
+
   try{
     const d=JSON.parse(await f.text());
-    if(Array.isArray(d.chats))chats=mergeUnique([...d.chats.map(normaliseChat),...chats]);
-    if(Array.isArray(d.knowledge))knowledge=mergeUnique([...d.knowledge,...knowledge]);
-    if(d.memory)memory={...memory,...d.memory};
-    if(d.stats)stats={...stats,...d.stats};
-    if(d.cfg){
+    if(!d||typeof d!=='object'||Array.isArray(d)){
+      throw Error('Invalid backup file.');
+    }
+
+    const target=activeEnvironment.toUpperCase();
+    if(!confirm('Import this backup into the CURRENT '+target+' environment only? Existing data will be merged. The selected environment will not change.')){
+      e.target.value='';
+      return;
+    }
+
+    if(Array.isArray(d.chats)){
+      chats=mergeUnique([...d.chats.map(normaliseChat),...chats]);
+    }
+    if(Array.isArray(d.knowledge)){
+      knowledge=mergeUnique([...d.knowledge,...knowledge]);
+    }
+    if(d.memory&&typeof d.memory==='object'){
+      memory={...memory,...d.memory};
+    }
+    if(d.stats&&typeof d.stats==='object'){
+      stats={...stats,...d.stats};
+    }
+    if(d.cfg&&typeof d.cfg==='object'){
       const imported={...d.cfg};
       delete imported.apiUrl;
       delete imported.externalKey;
       cfg={...cfg,...imported};
     }
+
     cfg.apiUrl=apiBase();
     cfg.learnMode='approval';
+
+    if(!chats.some(c=>c.id===currentId)){
+      currentId=chats[0]?.id||'';
+    }
     current=activeChat()?.messages||[];
-    saveAll();render();
-    alert('Backup imported.');
+
+    saveAll();
+    render();
+    alert('Backup imported into '+target+' environment.');
   }catch(err){
-    alert(err.message);
+    alert('Import failed: '+err.message);
   }
   e.target.value='';
 };
@@ -1079,13 +1165,71 @@ async function checkHealth(){
   }
 }
 
+/* ===== LEGACY DATA MIGRATION ===== */
+function initialiseLegacyMigration(){
+  try{
+    const decision=localStorage.getItem(LEGACY_DECISION_KEY);
+    if(decision)return;
+
+    const testingKey=environmentDataKey('testing');
+    const existingTesting=localStorage.getItem(testingKey);
+
+    if(existingTesting){
+      localStorage.setItem(LEGACY_DECISION_KEY,'testing-already-initialised');
+      return;
+    }
+
+    const legacy=readLegacyData();
+    if(!legacy||!legacy.hasData){
+      localStorage.setItem(LEGACY_DECISION_KEY,'no-legacy-data');
+      return;
+    }
+
+    const accept=confirm(
+      'A+ GPT found older shared browser data.\\n\\n'+
+      'Do you want to import this older data into the TESTING environment only?\\n\\n'+
+      'Production data will NOT be changed. Older browser data will be kept.'
+    );
+
+    if(accept){
+      const imported={
+        version:2,
+        environment:'testing',
+        cfg:{...cfg,...(legacy.data.cfg||{})},
+        chats:Array.isArray(legacy.data.chats)?legacy.data.chats:[],
+        currentId:legacy.data.currentId||'',
+        knowledge:Array.isArray(legacy.data.knowledge)?legacy.data.knowledge:[],
+        memory:legacy.data.memory||{facts:[]},
+        stats:legacy.data.stats||{}
+      };
+
+      imported.cfg.apiUrl=API_ENVIRONMENTS.testing;
+      imported.cfg.learnMode='approval';
+
+      localStorage.setItem(testingKey,JSON.stringify(imported));
+      localStorage.setItem(LEGACY_DECISION_KEY,'imported-to-testing');
+      alert('Older browser data imported into TESTING only. Production was not changed.');
+    }else{
+      localStorage.setItem(LEGACY_DECISION_KEY,'declined');
+      alert('Older browser data was left untouched. You can export it manually before making any changes.');
+    }
+  }catch(error){
+    console.error('Legacy migration check failed:',error);
+    alert('Could not complete the old-data check. Existing data has not been intentionally deleted.');
+  }
+}
+
 /* ===== BOOT ===== */
 try{
   activeEnvironment=readEnvironment();
   applyEnvironmentUI();
+
+  initialiseLegacyMigration();
+
   loadAll();
   cfg.apiUrl=apiBase();
   cfg.learnMode='approval';
+
   applyEnvironmentUI();
   saveAll();
   render();
