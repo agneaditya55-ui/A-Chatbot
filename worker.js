@@ -755,20 +755,29 @@ async function saveEntry(env, entry) {
   const createdAt = entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString();
   if (!Number.isFinite(Date.parse(createdAt))) throw new Error("Knowledge createdAt timestamp is invalid.");
 
+  // Knowledge IDs are immutable: never overwrite an existing row, even when
+  // the existing row belongs to this owner. A retry is accepted only when it
+  // is an exact idempotent match of every persisted field.
   await env.DB.prepare(
-    `INSERT INTO knowledge (id,user_id,title,content,source_url,keywords,created_at) VALUES (?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET title=excluded.title, content=excluded.content, source_url=excluded.source_url, keywords=excluded.keywords, created_at=excluded.created_at
-     WHERE knowledge.user_id=excluded.user_id`
+    `INSERT INTO knowledge (id,user_id,title,content,source_url,keywords,created_at)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO NOTHING`
   ).bind(id, OWNER_ID, title, storedContent, sourceUrl, keywords, createdAt).run();
 
+  // Read by ID without filtering by owner so an ID collision with another
+  // owner is detected and cannot be mistaken for a successful save.
   const verify = await env.DB.prepare(
-    `SELECT id,user_id,title,content,source_url,keywords,created_at FROM knowledge WHERE id=? AND user_id=? LIMIT 1`
-  ).bind(id, OWNER_ID).first();
-  if (!verify) throw new Error("D1 save verification failed: Record not found after write.");
+    `SELECT id,user_id,title,content,source_url,keywords,created_at
+     FROM knowledge WHERE id=? LIMIT 1`
+  ).bind(id).first();
+  if (!verify) throw new Error("D1 save verification failed: Record not found after insert.");
+
   const exact = verify.id === id && verify.user_id === OWNER_ID && verify.title === title &&
     verify.content === storedContent && verify.source_url === sourceUrl &&
     verify.keywords === keywords && verify.created_at === createdAt;
-  if (!exact) throw new Error("D1 save verification failed: Stored record does not exactly match submitted data.");
+  if (!exact) {
+    throw new Error("Knowledge ID conflict: an existing record with this ID has different data or owner. No existing record was changed.");
+  }
 
   return { ...entry, createdAt, verified: true, persistent: true };
 }
