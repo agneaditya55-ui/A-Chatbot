@@ -138,6 +138,18 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .learnmode label{background:var(--panel2);border:1px solid var(--line);padding:9px 12px;border-radius:9px;font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer}
 .danger{color:var(--danger)!important}
 .mobile-overlay{display:none}
+/* Production / Testing environment selector */
+.env-switch{display:flex;align-items:center;gap:6px;margin-right:4px}
+.env-switch select{max-width:116px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px}
+.env-badge{font-size:10px;font-weight:800;letter-spacing:.4px;padding:4px 7px;border-radius:6px;background:#633d12;color:#ffd28a;white-space:nowrap}
+.env-badge.production{background:#174b3b;color:#8df0c9}
+@media(max-width:760px){
+  .env-switch{gap:3px;margin-right:0}
+  .env-switch select{max-width:94px;padding:5px;font-size:11px}
+  .env-badge{font-size:9px;padding:4px 5px}
+}
+
+/* Mobile */
 @media(max-width:760px){
   #appShell{grid-template-columns:1fr}
   .sidebar{position:fixed;left:0;top:0;bottom:0;width:min(300px,84vw);transform:translateX(-105%);transition:transform .22s ease;box-shadow:10px 0 40px rgba(0,0,0,.6);z-index:20}
@@ -206,6 +218,13 @@ button:disabled{opacity:.4;cursor:not-allowed}
         <span class="topbar-title" id="currentTitle">A+ GPT</span>
       </div>
       <div class="topbar-right">
+        <div class="env-switch" aria-label="Worker environment">
+          <span id="envBadge" class="env-badge">TESTING / SANDBOX</span>
+          <select id="environmentSelect" aria-label="API environment">
+            <option value="testing">Testing / Sandbox</option>
+            <option value="production">Production</option>
+          </select>
+        </div>
         <button class="icon-btn" id="renameCurrent" title="Rename chat">✎</button>
         <button class="icon-btn hide-mobile" id="clearBtn" title="Clear chat">🗑</button>
         <button class="icon-btn" id="logoutBtn" title="Log out">⎋</button>
@@ -221,7 +240,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
         <textarea id="prompt" rows="1" placeholder="Message A+ GPT..."></textarea>
         <button class="send-btn" id="sendBtn" title="Send">↑</button>
       </div>
-      <div class="hint">/research topic · /learn URL or note text · /learnfile · Code block + execute word = Auto-Execute</div>
+      <div class="hint">/research topic · /learn URL or note text · /learnfile · Code may auto-execute when marked EXECUTE_NOW · Knowledge saves only after approval</div>
     </div>
   </main>
 </div>
@@ -230,8 +249,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
   <div class="dialog">
     <h2>Settings</h2>
     <div class="field">
-      <label>Cloudflare Worker API URL</label>
-      <input id="apiUrl" placeholder="https://your-worker.workers.dev">
+      <label>Selected Cloudflare Worker API URL (managed by environment selector)</label>
+      <input id="apiUrl" readonly aria-readonly="true">
     </div>
     <div class="field">
       <label>External API Endpoint (optional)</label>
@@ -248,11 +267,10 @@ button:disabled{opacity:.4;cursor:not-allowed}
     <div class="field">
       <label>Knowledge learning mode</label>
       <div class="learnmode">
-        <label><input type="radio" name="learnMode" value="auto"> Automatic save</label>
-        <label><input type="radio" name="learnMode" value="approval"> Ask before saving</label>
+        <label><input type="radio" name="learnMode" value="approval" checked> Ask before saving (required)</label>
       </div>
     </div>
-    <p class="notice">Worker secrets stay on server. External API key is stored in this browser only.</p>
+    <p class="notice">Worker secrets stay on server. Learning always requires your approval before D1 saving. External API key stays in this browser and is excluded from exported backups.</p>
     <div class="dialog-foot">
       <button class="secondary" id="closeSettings">Cancel</button>
       <button id="saveSettings">Save settings</button>
@@ -278,13 +296,21 @@ const $=id=>document.getElementById(id);
 const SHARED_KEY='aplusgpt_shared_memory_v1';
 const OLD_APP_KEY='aplusgpt_upgrade_v1';
 const OLD_STORAGE_KEY='aplusgpt_storage_v3';
+const API_ENVIRONMENTS=Object.freeze({
+  testing:'https://aplus-gpt-api-test.workers.dev',
+  production:'https://aplus-gpt-api.agneaditya55.workers.dev'
+});
+// New key intentionally defaults this testing-branch build to TESTING,
+// regardless of any older production selection stored by a previous build.
+const ENV_STORAGE_KEY='aplusgpt_environment_testing_v1';
+let activeEnvironment='testing';
 
-let cfg={apiUrl:'https://aplus-gpt-api.agneaditya55.workers.dev',externalEndpoint:'',externalKey:'',externalModel:'gpt-4o-mini',learnMode:'approval'};
+let cfg={apiUrl:API_ENVIRONMENTS.testing,externalEndpoint:'',externalKey:'',externalModel:'gpt-4o-mini',learnMode:'approval'};
 let chats=[];
 let currentId='';
 let current=[];
 let knowledge=[];
-let d1KnowledgeCount=0;
+let d1KnowledgeCount=null;
 let memory={facts:[]};
 let stats={messagesTotal:0,researchCount:0,learnCount:0,topicsLearned:0};
 let pendingLearn=null;
@@ -296,6 +322,53 @@ let authExpiresAt=0;
 function makeId(){return 'chat_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function safeParse(raw){try{return raw?JSON.parse(raw):null}catch{return null}}
+function readEnvironment(){
+  try{return localStorage.getItem(ENV_STORAGE_KEY)==='production'?'production':'testing';}
+  catch{return 'testing';}
+}
+function apiBase(){return API_ENVIRONMENTS[activeEnvironment]||API_ENVIRONMENTS.testing;}
+function sessionTokenKey(env=activeEnvironment){return 'aplusgpt_owner_token_'+env;}
+function sessionExpiryKey(env=activeEnvironment){return 'aplusgpt_owner_expiry_'+env;}
+function applyEnvironmentUI(){
+  const select=$('environmentSelect');
+  const badge=$('envBadge');
+  if(select)select.value=activeEnvironment;
+  if(badge){
+    badge.textContent=activeEnvironment==='testing'?'TESTING / SANDBOX':'PRODUCTION';
+    badge.classList.toggle('production',activeEnvironment==='production');
+  }
+  cfg.apiUrl=apiBase();
+  if($('apiUrl'))$('apiUrl').value=cfg.apiUrl;
+}
+function clearAllEnvironmentSessions(){
+  try{
+    for(const env of ['testing','production']){
+      sessionStorage.removeItem(sessionTokenKey(env));
+      sessionStorage.removeItem(sessionExpiryKey(env));
+    }
+  }catch{}
+}
+function setEnvironment(value){
+  const next=value==='production'?'production':'testing';
+  if(next===activeEnvironment){applyEnvironmentUI();return;}
+  const warning=next==='production'
+    ?'Switch to PRODUCTION? This connects to the LIVE Worker and LIVE D1 database. Do not use this mode for testing or saving test data.'
+    :'Switch to TESTING / SANDBOX? This connects only to the test Worker and test D1 database.';
+  if(!confirm(warning)){applyEnvironmentUI();return;}
+  authToken='';authExpiresAt=0;
+  clearAllEnvironmentSessions();
+  activeEnvironment=next;
+  try{localStorage.setItem(ENV_STORAGE_KEY,activeEnvironment);}catch{}
+  applyEnvironmentUI();
+  $('appShell').style.display='none';
+  $('authScreen').style.display='flex';
+  $('loginPassword').value='';
+  $('loginError').textContent='Environment changed. Sign in again.';
+  $('loginBtn').disabled=false;
+  $('loginBtn').textContent='Unlock A+ GPT';
+  setStatus('sign in required');
+  checkHealth();
+}
 
 function normaliseMessage(m){
   if(!m||typeof m!=='object')return null;
@@ -331,6 +404,8 @@ function loadAll(){
   const oldApp=safeParse(localStorage.getItem(OLD_APP_KEY))||{};
   const oldStorage=safeParse(localStorage.getItem(OLD_STORAGE_KEY))||{};
   cfg={...cfg,...(shared.cfg||{}),...(oldApp.cfg||{})};
+  cfg.apiUrl=apiBase();
+  cfg.learnMode='approval';
   const allChats=[...(shared.chats||[]),...(oldApp.chats||[]),...(oldStorage.chats||[])].map(normaliseChat);
   chats=mergeUnique(allChats);
   if(!chats.length)chats=[normaliseChat({id:makeId(),title:'New chat',messages:[]},0)];
@@ -363,7 +438,10 @@ function setStatus(text){
 }
 function renderKbCount(){
   const el=$('kbCount');
-  if(el)el.textContent=d1KnowledgeCount||knowledge.length||0;
+  if(!el)return;
+  if(d1KnowledgeCount===null)el.textContent='—';
+  else if(d1KnowledgeCount==='off')el.textContent='off';
+  else el.textContent=d1KnowledgeCount>=50?'50+':String(d1KnowledgeCount);
 }
 function md(s){
   let t=esc(s);
@@ -489,12 +567,11 @@ function deleteChat(id){
 }
 
 /* ===== AUTH / API ===== */
-function apiBase(){if(!cfg.apiUrl)throw Error('Set Worker URL in Settings.');return cfg.apiUrl.trim().replace(/\/+$/,'');}
 function clearAuth(msg=''){
   authToken='';authExpiresAt=0;
   try{
-    sessionStorage.removeItem('aplusgpt_owner_token');
-    sessionStorage.removeItem('aplusgpt_owner_expiry');
+    sessionStorage.removeItem(sessionTokenKey());
+    sessionStorage.removeItem(sessionExpiryKey());
   }catch{}
   $('appShell').style.display='none';
   $('authScreen').style.display='flex';
@@ -519,8 +596,8 @@ async function validateSession(token){
 }
 async function restoreSession(){
   try{
-    const token=sessionStorage.getItem('aplusgpt_owner_token')||'';
-    const expiry=Number(sessionStorage.getItem('aplusgpt_owner_expiry')||0);
+    const token=sessionStorage.getItem(sessionTokenKey())||'';
+    const expiry=Number(sessionStorage.getItem(sessionExpiryKey())||0);
     if(!token||!expiry||Date.now()>=expiry){clearAuth();return;}
     if(await validateSession(token)){
       authToken=token;authExpiresAt=expiry;activateApp();
@@ -545,8 +622,8 @@ $('loginForm').addEventListener('submit',async e=>{
     const d=await r.json().catch(()=>({error:'Invalid server response.'}));
     if(!r.ok||!d.token)throw Error(d.error||'Login failed.');
     const expiry=Date.now()+(Number(d.expiresIn)||43200)*1000;
-    sessionStorage.setItem('aplusgpt_owner_token',d.token);
-    sessionStorage.setItem('aplusgpt_owner_expiry',String(expiry));
+    sessionStorage.setItem(sessionTokenKey(),d.token);
+    sessionStorage.setItem(sessionExpiryKey(),String(expiry));
     if(!(await validateSession(d.token)))throw Error('Session not accepted. Check Worker.');
     authToken=d.token;authExpiresAt=expiry;
     $('loginPassword').value='';
@@ -578,22 +655,30 @@ async function request(path,body){
   if(!r.ok)throw Error(d.error||d.message||'HTTP '+r.status);
   return d;
 }
+async function fetchD1Snapshot(){
+  if(!authToken)return {persistent:false,entries:[]};
+  const r=await fetch(apiBase()+'/knowledge?limit=50',{
+    headers:{authorization:'Bearer '+authToken},
+    cache:'no-store'
+  });
+  if(r.status===401){clearAuth('Session expired.');throw Error('Authentication required.');}
+  if(!r.ok)throw Error('D1 read-back failed (HTTP '+r.status+').');
+  const d=await r.json();
+  return {persistent:d.persistent===true,entries:Array.isArray(d.entries)?d.entries:[]};
+}
 async function fetchD1Count(){
-  if(!authToken||!cfg.apiUrl)return;
+  if(!authToken){d1KnowledgeCount=null;renderKbCount();return;}
   try{
-    const r=await fetch(apiBase()+'/knowledge?limit=1',{
-      headers:{authorization:'Bearer '+authToken}
-    });
-    if(!r.ok)return;
-    const r2=await fetch(apiBase()+'/knowledge?limit=50',{
-      headers:{authorization:'Bearer '+authToken}
-    });
-    if(r2.ok){
-      const d2=await r2.json();
-      d1KnowledgeCount=Array.isArray(d2.entries)?d2.entries.length:0;
-      renderKbCount();
-    }
-  }catch{}
+    const snapshot=await fetchD1Snapshot();
+    d1KnowledgeCount=snapshot.persistent?snapshot.entries.length:'off';
+    renderKbCount();
+    return snapshot;
+  }catch(error){
+    console.warn('D1 count/read status unavailable:',error);
+    d1KnowledgeCount=null;
+    renderKbCount();
+    return null;
+  }
 }
 
 /* ===== INTENT & SEND ===== */
@@ -690,7 +775,7 @@ async function send(){
         title:f.name,
         text:f.text,
         sourceUrl:'file://'+encodeURIComponent(f.name),
-        mode:cfg.learnMode
+        mode:'approval'
       });
     }else if(it.type==='learn_help'){
       out={
@@ -706,7 +791,7 @@ async function send(){
       });
       if(out.entry)out.entry.keywords=note.keywords;
     }else if(it.type==='learn'){
-      out=await request('/learn',{url:it.url,mode:cfg.learnMode});
+      out=await request('/learn',{url:it.url,mode:'approval'});
     }else if(it.type==='research'){
       stats.researchCount=(stats.researchCount||0)+1;
       out=await request('/research',{query:it.q});
@@ -723,7 +808,7 @@ async function send(){
           .map(m=>({role:m.role,content:m.content})),
         knowledge:matches,
         memory,
-        mode:cfg.learnMode
+        mode:'approval'
       });
     }
 
@@ -818,23 +903,31 @@ $('approveSave').onclick=async()=>{
   $('approveSave').textContent='Saving…';
 
   try{
+    if(!pending.entry?.id||!pending.entry?.summary){
+      throw Error('The prepared knowledge entry is incomplete; nothing was saved.');
+    }
     const d=await request('/knowledge/save',{entry:pending.entry});
+    if(d.saved!==true||d.verified!==true||d.persistent!==true){
+      throw Error('The Worker did not confirm a persistent, verified D1 save. The note is NOT marked as saved.');
+    }
+    const entry=d.entry||pending.entry;
+    if(!entry?.id)throw Error('The Worker returned no saved entry ID.');
 
-    if(d.saved!==true||d.verified!==true){
-      throw Error('The server did not confirm D1 verification. The note has NOT been marked as saved.');
+    // Independently read the test database after the write; do not trust a success flag alone.
+    const snapshot=await fetchD1Snapshot();
+    if(!snapshot.persistent||!snapshot.entries.some(item=>item.id===entry.id)){
+      throw Error('The saved ID was not found in the D1 read-back. The UI will NOT mark it as saved.');
     }
 
-    const entry=d.entry||pending.entry;
-    if(!entry)throw Error('Server confirmed save but returned no entry.');
-
-    knowledge.unshift(entry);
+    knowledge=mergeUnique([entry,...knowledge]);
     stats.learnCount=(stats.learnCount||0)+1;
+    d1KnowledgeCount=snapshot.entries.length;
     saveAll();
-    await fetchD1Count();
-
-    add('assistant','✅ D1 verified: '+(entry.title||'New entry'));
+    renderKbCount();
+    add('assistant','✅ D1 read-back verified: '+(entry.title||'New entry')+' (ID: '+entry.id+')');
   }catch(err){
     add('assistant','⚠️ Save not confirmed: '+err.message);
+    await fetchD1Count();
   }finally{
     pendingLearn=null;
     $('approveSave').disabled=false;
@@ -851,7 +944,7 @@ $('rejectSave').onclick=()=>{
 
 /* ===== SETTINGS / MISC ===== */
 function openSettings(){
-  $('apiUrl').value=cfg.apiUrl;
+  $('apiUrl').value=apiBase();$('apiUrl').readOnly=true;
   $('externalEndpoint').value=cfg.externalEndpoint;
   $('externalKey').value=cfg.externalKey;
   $('externalModel').value=cfg.externalModel;
@@ -863,11 +956,11 @@ $('settingsOpen').onclick=openSettings;
 $('closeSettings').onclick=()=>$('settingsModal').classList.remove('open');
 
 $('saveSettings').onclick=()=>{
-  cfg.apiUrl=$('apiUrl').value.trim().replace(/\/+$/,'');
+  cfg.apiUrl=apiBase();
   cfg.externalEndpoint=$('externalEndpoint').value.trim();
   cfg.externalKey=$('externalKey').value;
   cfg.externalModel=$('externalModel').value.trim()||'gpt-4o-mini';
-  cfg.learnMode=document.querySelector('input[name="learnMode"]:checked')?.value||'approval';
+  cfg.learnMode='approval';
   saveAll();
   $('settingsModal').classList.remove('open');
   checkHealth();
@@ -886,7 +979,7 @@ $('fileInput').onchange=async e=>{
 
 $('exportBtn').onclick=()=>{
   const blob=new Blob([
-    JSON.stringify({version:1,exportedAt:new Date().toISOString(),cfg,chats,currentId,knowledge,memory,stats},null,2)
+    JSON.stringify({version:1,exportedAt:new Date().toISOString(),cfg:{...cfg,apiUrl:'',externalKey:''},chats,currentId,knowledge,memory,stats},null,2)
   ],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
@@ -904,7 +997,14 @@ $('importFile').onchange=async e=>{
     if(Array.isArray(d.knowledge))knowledge=mergeUnique([...d.knowledge,...knowledge]);
     if(d.memory)memory={...memory,...d.memory};
     if(d.stats)stats={...stats,...d.stats};
-    if(d.cfg)cfg={...cfg,...d.cfg};
+    if(d.cfg){
+      const imported={...d.cfg};
+      delete imported.apiUrl;
+      delete imported.externalKey;
+      cfg={...cfg,...imported};
+    }
+    cfg.apiUrl=apiBase();
+    cfg.learnMode='approval';
     current=activeChat()?.messages||[];
     saveAll();render();
     alert('Backup imported.');
@@ -930,6 +1030,7 @@ $('mobileOverlay').onclick=closeSidebar;
 $('closeSide').onclick=closeSidebar;
 
 /* ===== EVENTS ===== */
+$('environmentSelect').addEventListener('change',e=>setEnvironment(e.target.value));
 $('sendBtn').onclick=send;
 $('prompt').addEventListener('keydown',e=>{
   if(e.key==='Enter'&&!e.shiftKey){
@@ -960,19 +1061,32 @@ $('chatList').addEventListener('click',e=>{
 });
 
 async function checkHealth(){
-  if(!cfg.apiUrl){setStatus('—');return;}
+  const url=apiBase();
   try{
-    const r=await fetch(cfg.apiUrl.replace(/\/+$/,'')+'/health');
+    const r=await fetch(url+'/health',{cache:'no-store'});
     const d=await r.json();
-    setStatus(d.status==='ok'?'connected':'unavailable');
+    if(!r.ok||d.status!=='ok'){
+      setStatus('unavailable');
+      return d;
+    }
+    const version=d.version?('v'+d.version):'connected';
+    const bindings=(d.ai===true?'AI':'AI?')+' / '+(d.d1===true?'D1':'D1?');
+    setStatus(version+' · '+bindings);
+    return d;
   }catch{
     setStatus('offline');
+    return null;
   }
 }
 
 /* ===== BOOT ===== */
 try{
+  activeEnvironment=readEnvironment();
+  applyEnvironmentUI();
   loadAll();
+  cfg.apiUrl=apiBase();
+  cfg.learnMode='approval';
+  applyEnvironmentUI();
   saveAll();
   render();
   checkHealth();
