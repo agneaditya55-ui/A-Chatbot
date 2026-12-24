@@ -410,7 +410,7 @@ async function executeCodeWandbox(language, code) {
 }
 
 async function executeCodeJudge0(language, code) {
-  const lang = String(language || "").toLowerCase();
+  const lang = String(language || "").trim().toLowerCase();
   const langMap = {
     "java": 62,
     "python": 71,
