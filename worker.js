@@ -859,12 +859,12 @@ async function retrieveGitHubSource(env, requestedFile) {
     !/^[a-f0-9]{40}$/i.test(String(data.sha || "")) ||
     !Number.isSafeInteger(data.size) ||
     data.size < 0 ||
-    data.size > 1000000
+    data.size > 100000
   ) {
     return {
       ok: false,
       status: 413,
-      error: "File metadata is invalid or file exceeds the 1 MB limit."
+      error: "File metadata is invalid or file exceeds the 100kb limit."
     };
   }
 
