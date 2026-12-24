@@ -996,7 +996,10 @@ $('messages').addEventListener('click',async e=>{
           'content-type':'application/json',
           'authorization':'Bearer '+authToken
         },
-        body:JSON.stringify({language:sug.language||'java',code:sug.code||''})
+        body:JSON.stringify({
+  language:String(sug.language||'java').trim().toLowerCase(),
+  code:sug.code||''
+})
       });
       const d=await r.json();
       if(!r.ok)throw Error(d.error||'Execution request failed.');
