@@ -937,10 +937,23 @@ async function send(){
       out={
         answer:'Exact D1 Knowledge record retrieve karne ke liye /retrieve ke baad Knowledge ID likho. Example: /retrieve github-readonly-retrieval-v1-20261224'
       };
-    }else if(it.type==='retrieve'){
+        }else if(it.type==='retrieve'){
       out=await request('/chat',{
         message:'Analyze the exact Knowledge record retrieved by the Worker. Explain its contents accurately. Do not invent missing information or claim lengths different from the retrieval metadata.',
         exactKnowledgeId:it.id,
+        history:current.filter(m=>m.content!=='Thinking…').slice(-14)
+          .map(m=>({role:m.role,content:m.content})),
+        memory,
+        mode:'approval'
+      });
+    }else if(it.type==='source_help'){
+      out={
+        answer:'GitHub se approved project file read karne ke liye /source ke baad file path likho. Example: /source README.md'
+      };
+    }else if(it.type==='source'){
+      out=await request('/chat',{
+        message:'Analyze the exact GitHub source file retrieved by the Worker. Use the source content and verification metadata. Do not claim a file was retrieved unless sourceVerification.success is true.',
+        sourcePath:it.path,
         history:current.filter(m=>m.content!=='Thinking…').slice(-14)
           .map(m=>({role:m.role,content:m.content})),
         memory,
