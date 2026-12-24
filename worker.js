@@ -940,7 +940,7 @@ async function handleTask(req, env, body) {
     `RETRIEVAL SOURCE: ${item.retrievalSource === "d1" ? "D1 PERSISTENT DATABASE" : "BROWSER LOCAL KNOWLEDGE"}\n` +
     `KNOWLEDGE ID: ${item.id || "ID unavailable"}\nTITLE: ${item.title}\nSOURCE: ${item.sourceUrl || "saved knowledge"}\n` +
     `SUMMARY:\n${item.summary || ""}\nFULL TEXT:\n${item.fullText || ""}`
-  ).join("\n\n--------------------\n\n").slice(0, 9000);
+  ).join("\n\n--------------------\n\n").slice(0, 20000);
 
   const history = normalizeHistory(body.history, message);
   const system = buildSystemPrompt(context, strategyNote);
