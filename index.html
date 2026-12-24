@@ -808,6 +808,12 @@ async function fetchD1Count(){
 
 /* ===== INTENT & SEND ===== */
 function intent(q){
+    // TARGET 1: Exact Knowledge retrieval command
+  if(/^\/retrieve(?:\s+|$)/i.test(q)){
+    const id=q.replace(/^\/retrieve\s*/i,'').trim();
+    if(!id)return {type:'retrieve_help'};
+    return {type:'retrieve',id};
+  }
   if(/^\/research\s+/i.test(q)){
     return {type:'research',q:q.replace(/^\/research\s+/i,'')};
   }
@@ -917,9 +923,22 @@ async function send(){
       if(out.entry)out.entry.keywords=note.keywords;
     }else if(it.type==='learn'){
       out=await request('/learn',{url:it.url,mode:'approval'});
-    }else if(it.type==='research'){
+        }else if(it.type==='research'){
       stats.researchCount=(stats.researchCount||0)+1;
       out=await request('/research',{query:it.q});
+    }else if(it.type==='retrieve_help'){
+      out={
+        answer:'Exact D1 Knowledge record retrieve karne ke liye /retrieve ke baad Knowledge ID likho. Example: /retrieve github-readonly-retrieval-v1-20261224'
+      };
+    }else if(it.type==='retrieve'){
+      out=await request('/chat',{
+        message:'Analyze the exact Knowledge record retrieved by the Worker. Explain its contents accurately. Do not invent missing information or claim lengths different from the retrieval metadata.',
+        exactKnowledgeId:it.id,
+        history:current.filter(m=>m.content!=='Thinking…').slice(-14)
+          .map(m=>({role:m.role,content:m.content})),
+        memory,
+        mode:'approval'
+      });
     }else{
       const words=q.toLowerCase().split(/\s+/).filter(w=>w.length>3);
       const matches=knowledge.filter(k=>{
@@ -950,7 +969,19 @@ async function send(){
         saveAll();
         fetchD1Count();
       }
-      const answer=out.answer||out.summary||out.message||'No response.';
+            let answer=out.answer||out.summary||out.message||'No response.';
+
+      if(out.retrieval){
+        const r=out.retrieval;
+        answer+='\n\n---\nD1 RETRIEVAL VERIFICATION\n'+
+          'Source: '+(r.source||'Unknown')+'\n'+
+          'Method: '+(r.method||'Unknown')+'\n'+
+          'Exact match: '+String(r.exactMatch===true)+'\n'+
+          'Record ID: '+(r.id||'Not available')+'\n'+
+          'Summary length: '+String(r.summaryLength??'Unknown')+'\n'+
+          'FullText length: '+String(r.fullTextLength??'Unknown')+'\n'+
+          'Supplied FullText length: '+String(r.suppliedFullTextLength??'Unknown');
+      }
       const extra={
         sources:out.sources||[],
         meta:out.saved===true&&out.verified===true?'Saved to knowledge':''
