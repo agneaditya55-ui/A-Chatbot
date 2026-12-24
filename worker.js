@@ -957,7 +957,11 @@ async function handleTask(req, env, body) {
   const negativePattern = /\b(do\s*not|don'?t|never|mat\s*karo|mat\s*chalao|bina\s*execute|without\s*executing|only\s*explain|sirf\s*samjhao|no\s*run|not\s*run|avoid\s*execut)\b/i.test(message);
   const wantsExecution = !negativePattern && /\b(execute|run|chalao|test\s*karo|compile)\b/i.test(message);
   const codeBlocks = extractCodeBlocks(answer);
-  const suggestions = [];
+const runnableCodeBlocks = codeBlocks.filter(block =>
+  ["java", "python", "py", "javascript", "js", "c", "cpp", "c++"]
+    .includes(block.language.toLowerCase())
+);
+const suggestions = [];
 
   if (wantsExecution && codeBlocks.length > 0) {
     const lastBlock = codeBlocks[codeBlocks.length - 1];
