@@ -298,7 +298,8 @@ async function executeCodePiston(language, code) {
     "c": { language: "c", version: "10.2.0" }
   };
 
-  const target = langMap[String(language || "").toLowerCase()];
+  const normalizedLanguage = String(language || "").trim().toLowerCase();
+const target = langMap[normalizedLanguage];
   if (!target) throw new Error("Unsupported execution language. Supported: js, python, java, c, cpp.");
 
   try {
@@ -316,7 +317,7 @@ async function executeCodePiston(language, code) {
       })
     });
 
-    if (!resp.ok) return await executeCodeWandbox(language, code);
+    if (!resp.ok) return await executeCodeWandbox(normalizedLanguage, code);
 
     const data = await resp.json();
     const out = {
@@ -338,7 +339,7 @@ async function executeCodePiston(language, code) {
 }
 
 async function executeCodeWandbox(language, code) {
-  const lang = String(language || "").toLowerCase();
+  const lang = String(language || "").trim().toLowerCase();
   let finalCode = String(code || "");
 
   if (lang === "java") {
