@@ -963,8 +963,8 @@ const runnableCodeBlocks = codeBlocks.filter(block =>
 );
 const suggestions = [];
 
-  if (wantsExecution && codeBlocks.length > 0) {
-    const lastBlock = codeBlocks[codeBlocks.length - 1];
+  if (wantsExecution && runnableCodeBlocks.length > 0) {
+  const lastBlock = runnableCodeBlocks[runnableCodeBlocks.length - 1];
     const langMap = {
       "java": "java",
       "python": "python",
@@ -1002,8 +1002,8 @@ const suggestions = [];
     }
   }
 
-  if (!executionResult && codeBlocks.length > 0) {
-    const lastBlock = codeBlocks[codeBlocks.length - 1];
+  if (!executionResult && runnableCodeBlocks.length > 0) {
+  const lastBlock = runnableCodeBlocks[runnableCodeBlocks.length - 1];
     suggestions.push({
       id: "run_code_btn",
       label: "▶️ Run This Code",
