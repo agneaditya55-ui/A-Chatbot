@@ -814,6 +814,13 @@ function intent(q){
     if(!id)return {type:'retrieve_help'};
     return {type:'retrieve',id};
   }
+    // TARGET 1: GitHub read-only source retrieval command
+  if(/^\/source(?:\s+|$)/i.test(q)){
+    const path=q.replace(/^\/source\s*/i,'').trim();
+    if(!path)return {type:'source_help'};
+    return {type:'source',path};
+  }
+
   if(/^\/research\s+/i.test(q)){
     return {type:'research',q:q.replace(/^\/research\s+/i,'')};
   }
