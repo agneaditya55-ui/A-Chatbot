@@ -1065,7 +1065,24 @@ async function route(req, env) {
 
   if (req.method === "GET" && path.endsWith("/knowledge")) {
     if (!env.DB) return json({ persistent: false, entries: [] });
-    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+    const requestedId = String(url.searchParams.get("id") || "").trim();
+
+if (requestedId) {
+  const result = await env.DB.prepare(
+    `SELECT id,title,content,source_url,keywords,created_at
+     FROM knowledge
+     WHERE user_id=? AND id=?
+     LIMIT 1`
+  ).bind(OWNER_ID, requestedId).all();
+
+  return json({
+    persistent: true,
+    exactMatch: (result.results || []).length === 1,
+    entries: (result.results || []).map(decodeKnowledgeRow)
+  });
+}
+
+const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
     const result = await env.DB.prepare(
       `SELECT id,title,content,source_url,keywords,created_at FROM knowledge WHERE user_id=? ORDER BY created_at DESC LIMIT ?`
     ).bind(OWNER_ID, limit).all();
