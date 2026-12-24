@@ -746,6 +746,199 @@ async function retrieveKnowledgeById(env, requestedId) {
   };
 }
 
+// TARGET 1: Secure GitHub read-only source retrieval
+async function retrieveGitHubSource(env, requestedFile) {
+  const allowedFiles = [
+    "AGENTS.md",
+    "README.md",
+    "index.html",
+    "schema.sql",
+    "storage.html",
+    "worker.js",
+    "wrangler.toml"
+  ];
+
+  const file = String(requestedFile || "").trim();
+
+  if (!allowedFiles.includes(file)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "File is not in the approved source allowlist."
+    };
+  }
+
+  const token = String(env.GITHUB_TOKEN || "");
+  if (!token) {
+    return {
+      ok: false,
+      status: 503,
+      error: "GitHub read-only token is not configured."
+    };
+  }
+
+  const owner = "agneaditya55-ui";
+  const repo = "A-Chatbot";
+  const branch = "sandbox/safe-development";
+  const apiUrl =
+    "https://api.github.com/repos/" +
+    owner + "/" + repo +
+    "/contents/" + encodeURIComponent(file) +
+    "?ref=" + encodeURIComponent(branch);
+
+  let response;
+
+  try {
+    response = await fetch(apiUrl, {
+      method: "GET",
+      headers: {
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "AplusGPT-Testing-Worker"
+      },
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: "GitHub API request failed or timed out."
+    };
+  }
+
+  if (!response.ok) {
+    if (response.status === 404) {
+      return {
+        ok: false,
+        status: 404,
+        error: "Approved file was not found on the testing branch."
+      };
+    }
+
+    if (response.status === 429 || response.status === 403) {
+      return {
+        ok: false,
+        status: 503,
+        error: "GitHub rate limit or access restriction encountered."
+      };
+    }
+
+    if (response.status === 401) {
+      return {
+        ok: false,
+        status: 502,
+        error: "GitHub rejected the configured token."
+      };
+    }
+
+    return {
+      ok: false,
+      status: 502,
+      error: "GitHub API returned an unsuccessful response."
+    };
+  }
+
+  let data;
+
+  try {
+    data = await response.json();
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: "GitHub returned invalid file metadata."
+    };
+  }
+
+  if (
+    data.type !== "file" ||
+    data.path !== file ||
+    data.encoding !== "base64" ||
+    typeof data.content !== "string" ||
+    !/^[a-f0-9]{40}$/i.test(String(data.sha || "")) ||
+    !Number.isSafeInteger(data.size) ||
+    data.size < 0 ||
+    data.size > 1000000
+  ) {
+    return {
+      ok: false,
+      status: 413,
+      error: "File metadata is invalid or file exceeds the 1 MB limit."
+    };
+  }
+
+  let bytes;
+
+  try {
+    const binary = atob(data.content.replace(/\s/g, ""));
+    bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: "GitHub file content could not be decoded."
+    };
+  }
+
+  if (bytes.length !== data.size) {
+    return {
+      ok: false,
+      status: 502,
+      error: "Retrieved file size does not match GitHub metadata."
+    };
+  }
+
+  const prefix = new TextEncoder().encode("blob " + bytes.length + "\0");
+  const gitBlob = new Uint8Array(prefix.length + bytes.length);
+  gitBlob.set(prefix);
+  gitBlob.set(bytes, prefix.length);
+
+  const digest = await crypto.subtle.digest("SHA-1", gitBlob);
+  const calculatedSha = Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  const shaMatch =
+    calculatedSha.toLowerCase() === String(data.sha).toLowerCase();
+
+  if (!shaMatch) {
+    return {
+      ok: false,
+      status: 502,
+      error: "Git blob SHA verification failed. Source rejected."
+    };
+  }
+
+  let content;
+
+  try {
+    content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return {
+      ok: false,
+      status: 415,
+      error: "File is not valid UTF-8 text."
+    };
+  }
+
+  return {
+    ok: true,
+    content,
+    metadata: {
+      repository: owner + "/" + repo,
+      branch,
+      path: file,
+      githubSha: data.sha,
+      calculatedSha,
+      shaMatch: true,
+      sizeBytes: bytes.length,
+      verification: "SOURCE_VERIFIED"
+    }
+  };
+}
+
+
 async function searchKnowledge(env, query, clientKnowledge = []) {
   const local = Array.isArray(clientKnowledge)
     ? clientKnowledge.slice(0, 5).map(item => ({ ...item, retrievalSource: "browser" }))
