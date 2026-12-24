@@ -464,7 +464,6 @@ async function executeCodeJudge0(language, code) {
 async function fetchPublicUrlWithRedirects(raw, options = {}, maxRedirects = 5) {
   let current = safeUrl(raw);
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    // Validate every destination, not just the original URL.
     current = safeUrl(current.toString());
     const response = await fetch(current.toString(), { ...options, redirect: "manual" });
     if (![301, 302, 303, 307, 308].includes(response.status)) return { response, finalUrl: current };
@@ -755,17 +754,12 @@ async function saveEntry(env, entry) {
   const createdAt = entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString();
   if (!Number.isFinite(Date.parse(createdAt))) throw new Error("Knowledge createdAt timestamp is invalid.");
 
-  // Knowledge IDs are immutable: never overwrite an existing row, even when
-  // the existing row belongs to this owner. A retry is accepted only when it
-  // is an exact idempotent match of every persisted field.
   await env.DB.prepare(
     `INSERT INTO knowledge (id,user_id,title,content,source_url,keywords,created_at)
      VALUES (?,?,?,?,?,?,?)
      ON CONFLICT(id) DO NOTHING`
   ).bind(id, OWNER_ID, title, storedContent, sourceUrl, keywords, createdAt).run();
 
-  // Read by ID without filtering by owner so an ID collision with another
-  // owner is detected and cannot be mistaken for a successful save.
   const verify = await env.DB.prepare(
     `SELECT id,user_id,title,content,source_url,keywords,created_at
      FROM knowledge WHERE id=? LIMIT 1`
@@ -804,8 +798,6 @@ async function prepareLearning(env, source, mode) {
     createdAt: Date.now()
   };
 
-  // Never write to D1 from an AI-selected or client-supplied "auto" mode.
-  // Saving is only performed by the authenticated /knowledge/save route after owner approval.
   return {
     pendingApproval: true,
     entry,
@@ -870,11 +862,11 @@ You are A+ GPT (v1.9.2), a high-reliability, universal problem-solving AI assist
 4. EXPLICIT CODE SYNTAX: In Java/JS/C++/Python, EVERY multiplication must use explicit "*". NEVER write "4.0 x x x". Write "4.0 * x * x * x". NEVER put "*" before variable names or type keywords.
 5. GROUNDED HONESTY: Never fake execution or sources. If you cannot run code, state NOT EXECUTED.
 
-COMMANDS & AUTO-EXECUTE PROTOCOL:
+CODE DISPLAY PROTOCOL:
 - Whenever you write runnable code, wrap it in \`\`\`java (or python/js) triple backticks.
-- IMMEDIATELY after the code block, add this exact marker: EXECUTE_NOW
-- The system will auto-detect EXECUTE_NOW, run the code, and send you actual output.
-- When you receive actual output, verify it honestly — never fabricate.
+- Code blocks are for DISPLAY ONLY. NEVER add EXECUTE_NOW or any execution marker yourself.
+- Execution happens ONLY when the user explicitly requests it in a separate step.
+- When you receive execution output from the system, verify it honestly — never fabricate.
 ${strategyBlock}
 RETRIEVED KNOWLEDGE:
 ${context || "(No matching saved knowledge was found.)"}
@@ -882,7 +874,7 @@ ${context || "(No matching saved knowledge was found.)"}
 }
 
 /* ================================
-   TASK HANDLER (WITH AUTO-EXECUTE + SUGGESTIONS)
+   TASK HANDLER (WITH USER-CONTROLLED EXECUTE + SUGGESTIONS)
 ================================ */
 
 async function handleTask(req, env, body) {
@@ -961,12 +953,12 @@ async function handleTask(req, env, body) {
   ], 1800, temp);
 
   let executionResult = null;
-  const wantsExecution = /\b(execute|run|chalao|run\s*karo|test\s*karo|compile|verify|run\s*it|chalado)\b/i.test(message);
-  const hasExecuteMarker = /EXECUTE_NOW\b/i.test(answer);
+  const negativePattern = /\b(do\s*not|don'?t|never|mat\s*karo|mat\s*chalao|bina\s*execute|without\s*executing|only\s*explain|sirf\s*samjhao|no\s*run|not\s*run|avoid\s*execut)\b/i.test(message);
+  const wantsExecution = !negativePattern && /\b(execute|run|chalao|test\s*karo|compile)\b/i.test(message);
   const codeBlocks = extractCodeBlocks(answer);
   const suggestions = [];
 
-  if ((wantsExecution || hasExecuteMarker) && codeBlocks.length > 0) {
+  if (wantsExecution && codeBlocks.length > 0) {
     const lastBlock = codeBlocks[codeBlocks.length - 1];
     const langMap = {
       "java": "java",
@@ -985,13 +977,15 @@ async function handleTask(req, env, body) {
         executionResult = await executeCodePiston(detectedLang, stripCodeArtifacts(lastBlock.code));
         const verifyPrompt = `You wrote this code:\n\`\`\`${lastBlock.language}\n${lastBlock.code}\n\`\`\`\n\nThe code was executed. ACTUAL output:\n\nExit Code: ${executionResult.exitCode}\nSTDOUT:\n${executionResult.stdout || "(empty)"}\nSTDERR:\n${executionResult.stderr || "(empty)"}\nEngine: ${executionResult.engine}\n\nProvide:\n1. Execution status (SUCCESS/FAILED)\n2. Exact output verification\n3. If failed, explain error + fixed code\n4. Confirmation of what was verified\n\nBe honest — use ONLY this actual output. Never fabricate.`;
 
-        answer = await runAI(env, [
+        const executionReport = await runAI(env, [
           { role: "system", content: system },
           ...history,
           { role: "user", content: message },
           { role: "assistant", content: answer },
           { role: "user", content: verifyPrompt }
         ], 1600, 0.2);
+
+        answer = answer + "\n\n---\n\n**Execution Result:**\n\n" + executionReport;
       } catch (execErr) {
         executionResult = {
           exitCode: -1,
@@ -1003,18 +997,7 @@ async function handleTask(req, env, body) {
     }
   }
 
-  if (!executionResult && hasExecuteMarker && codeBlocks.length > 0) {
-    const lastBlock = codeBlocks[codeBlocks.length - 1];
-    suggestions.push({
-      id: "run_code_btn",
-      label: "▶️ Run Code",
-      action: "execute",
-      language: lastBlock.language || "java",
-      code: stripCodeArtifacts(lastBlock.code)
-    });
-  }
-
-  if (!executionResult && !hasExecuteMarker && codeBlocks.length > 0) {
+  if (!executionResult && codeBlocks.length > 0) {
     const lastBlock = codeBlocks[codeBlocks.length - 1];
     suggestions.push({
       id: "run_code_btn",
@@ -1069,7 +1052,7 @@ async function route(req, env) {
         { id: "website-learning", name: "Website learning", status: "available", scope: "Direct fetch + r.jina.ai proxy fallback for Cloudflare-protected sites" },
         { id: "topic-learning", name: "Topic study notes", status: "available", scope: "Research and prepare notes" },
         { id: "text-file-analysis", name: "Text file analysis", status: "available", scope: "Text, Markdown, CSV, JSON, HTML, XML, JS, PY" },
-        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + auto-execute + suggestions" },
+        { id: "code-execution", name: "Real Code Execution", status: "available", scope: "JS, Python, Java, C, C++ via Piston/Wandbox/Judge0 + user-controlled execute + suggestions" },
         { id: "knowledge-retrieval", name: "Knowledge retrieval", status: env.DB ? "persistent" : "browser-only", scope: "Automatic D1 retrieval + verified saves" }
       ]
     });
