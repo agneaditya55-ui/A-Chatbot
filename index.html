@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#212121">
+<meta name="theme-color" content="#080B10">
 <title>A+ GPT — Research & Learning AI</title>
 <style>
 :root{
@@ -168,6 +168,58 @@ button:disabled{opacity:.4;cursor:not-allowed}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:#444;border-radius:4px}
 ::-webkit-scrollbar-thumb:hover{background:#555}
+
+/* ===== A+ LIQUID GLASS VISUAL LAYER (layout and app logic preserved) ===== */
+:root{color-scheme:dark;--bg:#080b10;--sidebar:rgba(10,15,24,.94);--panel:rgba(17,24,39,.78);--panel2:rgba(24,34,52,.82);--line:rgba(148,178,210,.18);--txt:#f4f8ff;--muted:#a9b8ca;--accent:#32c5f4;--accent-hover:#65d7fa;--blue:#78cfff;--danger:#ff727d;--code-bg:#070c14;--radius:14px}
+body{background:radial-gradient(ellipse at 16% 0%,rgba(50,197,244,.12),transparent 38%),radial-gradient(ellipse at 88% 18%,rgba(167,139,250,.12),transparent 34%),var(--bg);color:#f4f8ff}
+button{transition:background .22s ease,border-color .22s ease,box-shadow .22s ease,transform .22s ease}
+button:hover:not(:disabled){box-shadow:0 0 20px rgba(50,197,244,.12)}
+button:active:not(:disabled){transform:translateY(1px) scale(.985)}
+#authScreen{background:radial-gradient(ellipse at 18% 8%,rgba(50,197,244,.17),transparent 42%),radial-gradient(ellipse at 85% 90%,rgba(167,139,250,.15),transparent 38%),#080b10}
+.auth-card,.dialog,.sidebar,.topbar,.composer,.msg.user .body,.sources,.exec-block,.chips button,.chat-item.active,.learnmode label{backdrop-filter:blur(18px) saturate(145%);-webkit-backdrop-filter:blur(18px) saturate(145%)}
+.auth-card{background:rgba(14,21,33,.82);border-color:rgba(120,207,255,.22);box-shadow:0 24px 80px rgba(0,0,0,.48),0 0 38px rgba(50,197,244,.07)}
+.auth-brand .dot,.brand .dot{background:linear-gradient(135deg,#32c5f4,#7467e8);box-shadow:0 0 22px rgba(50,197,244,.28)}
+.sidebar{background:rgba(8,13,22,.9);border-color:var(--line)}
+.topbar{background:rgba(8,13,22,.78);border-color:var(--line)}
+.topbar-title,.brand,.welcome h1{color:#f7fbff}
+.sidebar-footer,.composer-wrap{background:rgba(8,13,22,.74)}
+.new-chat-btn,.side-actions button,.chat-search,.env-switch select,.composer,.field input,.field select,.field textarea,.auth-card input{background:rgba(19,29,44,.72);border-color:rgba(148,178,210,.2)}
+.new-chat-btn:hover,.side-actions button:hover:not(:disabled),.chips button:hover{border-color:rgba(50,197,244,.5);box-shadow:0 0 18px rgba(50,197,244,.08)}
+.messages{scrollbar-color:#34465b transparent}
+.body{color:#f3f7ff}
+.msg.user .body{background:rgba(35,52,74,.72);border:1px solid rgba(120,207,255,.14);color:#fff}
+.msg.assistant .avatar{background:linear-gradient(135deg,#32c5f4,#7768e8);box-shadow:0 0 18px rgba(50,197,244,.18)}
+.avatar{background:rgba(34,48,68,.92);color:#bceeff}
+.body pre{position:relative;padding:42px 14px 14px;background:rgba(5,10,18,.96);border-color:rgba(120,207,255,.2);color:#e9f3ff}
+.body code{color:#d9f2ff}
+.code-copy{position:absolute;top:8px;right:8px;padding:4px 9px;border:1px solid rgba(120,207,255,.26);border-radius:7px;background:rgba(24,38,56,.92);color:#dff7ff;font-size:11px;font-weight:600}
+.code-copy:hover:not(:disabled){background:rgba(50,197,244,.2);border-color:#32c5f4}
+.code-copy.copied{color:#86efac;border-color:rgba(34,197,94,.5)}
+.composer{border-radius:20px;background:rgba(17,27,42,.84);border-color:rgba(120,207,255,.2);box-shadow:0 12px 42px rgba(0,0,0,.25)}
+.composer:focus-within{border-color:rgba(50,197,244,.65);box-shadow:0 0 0 3px rgba(50,197,244,.08),0 12px 42px rgba(0,0,0,.28)}
+.composer .send-btn{background:linear-gradient(135deg,#32c5f4,#7467e8);box-shadow:0 0 18px rgba(50,197,244,.2)}
+button.secondary{border-color:rgba(148,178,210,.22)}
+button.secondary:hover:not(:disabled){background:rgba(50,197,244,.1);border-color:rgba(50,197,244,.4)}
+.dialog{background:rgba(12,19,30,.96);border-color:rgba(120,207,255,.22);box-shadow:0 24px 90px rgba(0,0,0,.62)}
+.modal{background:rgba(2,6,12,.76);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.notice{color:#b9c8da}
+.env-badge{background:rgba(245,158,11,.16);color:#ffd28a;border:1px solid rgba(245,158,11,.22)}
+.env-badge.production{background:rgba(34,197,94,.14);color:#86efac;border-color:rgba(34,197,94,.24)}
+.exec-block{background:rgba(8,25,23,.9);border-color:rgba(34,197,94,.28)}
+.exec-block .exec-head{color:#86efac}
+.exec-badge{background:rgba(34,197,94,.16);color:#86efac}
+.exec-err{color:#fca5a5!important}
+.activity-label{display:flex;align-items:center;gap:9px;margin:2px 0 9px;color:#b8d7e9;font-size:12px;letter-spacing:.2px}
+.activity-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:7px;background:rgba(50,197,244,.12);font-size:12px}
+.activity-site-icon{width:20px;height:20px;border-radius:50%;object-fit:cover;border:1px solid rgba(120,207,255,.35)}
+.activity-pulse{width:8px;height:8px;border-radius:50%;background:#32c5f4;box-shadow:0 0 0 0 rgba(50,197,244,.55);animation:aplus-pulse 1.45s infinite}
+.msg.is-working .avatar{animation:aplus-logo-glow 1.8s ease-in-out infinite;position:relative}
+.msg.is-working .avatar:after{content:"";position:absolute;inset:-4px;border:1px solid rgba(50,197,244,.65);border-radius:50%;animation:aplus-ring 1.8s ease-out infinite}
+@keyframes aplus-pulse{0%{box-shadow:0 0 0 0 rgba(50,197,244,.48)}70%{box-shadow:0 0 0 8px rgba(50,197,244,0)}100%{box-shadow:0 0 0 0 rgba(50,197,244,0)}}
+@keyframes aplus-logo-glow{0%,100%{filter:brightness(1);box-shadow:0 0 8px rgba(50,197,244,.16)}50%{filter:brightness(1.3);box-shadow:0 0 24px rgba(50,197,244,.48)}}
+@keyframes aplus-ring{0%{transform:scale(.88);opacity:.8}100%{transform:scale(1.5);opacity:0}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+
 </style>
 </head>
 <body>
@@ -570,8 +622,8 @@ function renderKbCount(){
 }
 function md(s){
   let t=esc(s);
-  t=t.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g,(_,l,c)=>'<pre><code>'+c.trim()+'</code></pre>');
-  t=t.replace(/```([\s\S]*?)```/g,'<pre>$1</pre>');
+  t=t.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g,(_,l,c)=>'<pre><button class="code-copy" type="button" aria-label="Copy code">Copy</button><code>'+c.trim()+'</code></pre>');
+  t=t.replace(/```([\s\S]*?)```/g,'<pre><button class="code-copy" type="button" aria-label="Copy code">Copy</button>$1</pre>');
   t=t.replace(/^### (.*)$/gm,'<h3>$1</h3>');
   t=t.replace(/^## (.*)$/gm,'<h2>$1</h2>');
   t=t.replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>');
@@ -620,9 +672,10 @@ function render(){
   }else{
     box.innerHTML=current.map((m,idx)=>{
       const isUser=m.role==='user';
-      return `<div class="msg ${m.role}" data-idx="${idx}">
+      return `<div class="msg ${m.role}${m.working ? ' is-working' : ''}" data-idx="${idx}">
         <div class="avatar">${isUser?'U':'A+'}</div>
         <div class="body">
+          ${m.working?'<div class="activity-label">'+(m.siteIcon?'<img class="activity-site-icon" src="'+esc(m.siteIcon)+'" alt="" onerror="this.hidden=true">':'<span class="activity-icon">'+esc(m.activityIcon||'✦')+'</span>')+'<span class="activity-pulse"></span>'+esc(m.activity||'Working…')+'</div>':''}
           ${md(m.content)}
           ${m.execution?renderExecBlock(m.execution):''}
           ${m.suggestions&&m.suggestions.length?renderSuggestions(m.suggestions):''}
@@ -638,6 +691,28 @@ function render(){
   renderChatList();
   renderKbCount();
 }
+
+$('messages').addEventListener('click',async e=>{
+  const btn=e.target.closest('.code-copy');
+  if(!btn)return;
+  const pre=btn.closest('pre');
+  if(!pre)return;
+  const code=pre.querySelector('code');
+  const value=(code?code.textContent:pre.textContent.replace(/^Copy\s*/,'')).replace(/\s+$/,'');
+  try{
+    if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(value);
+    else{
+      const area=document.createElement('textarea');
+      area.value=value;area.style.position='fixed';area.style.opacity='0';
+      document.body.appendChild(area);area.select();
+      const copied=document.execCommand('copy');area.remove();
+      if(!copied)throw Error('Clipboard unavailable');
+    }
+    btn.textContent='Copied!';btn.classList.add('copied');
+    setTimeout(()=>{btn.textContent='Copy';btn.classList.remove('copied')},1400);
+  }catch(err){btn.textContent='Copy failed';setTimeout(()=>{btn.textContent='Copy'},1600)}
+});
+
 function renderChatList(){
   const query=$('chatSearch').value.trim().toLowerCase();
   const filtered=[...chats].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).filter(c=>{
@@ -897,12 +972,36 @@ async function send(){
   $('fileInput').value='';
 
   add('user',q+(files.length?'\n\nAttached: '+files.map(f=>f.name).join(', '):''));
-  current.push({role:'assistant',content:'Thinking…'});
+  current.push({role:'assistant',content:'',working:true,activity:'Preparing your request…'});
   render();
   $('sendBtn').disabled=true;
 
   try{
     const it=intent(q);
+    const activityLabels={
+      learnfile:'Reading the attached file…',learn_help:'Preparing learning instructions…',
+      learntext:'Preparing Knowledge approval…',learn:'Learning from the supplied URL…',
+      research:'Researching the requested topic…',retrieve_help:'Preparing Knowledge retrieval instructions…',
+      retrieve:'Retrieving the exact Knowledge record…',source_help:'Preparing source inspection instructions…',
+      source:'Inspecting the requested project source…'
+    };
+    const activityIcons={
+      learnfile:'📄',learn_help:'📚',learntext:'📚',learn:'🌐',
+      research:'🔎',retrieve_help:'🗄️',retrieve:'🗄️',
+      source_help:'🧩',source:'🧩'
+    };
+    const pending=current[current.length-1];
+    if(pending?.working){
+      pending.activity=activityLabels[it.type]||(files.length?'Inspecting the attached file…':(/\b(zip|package|archive)\b/i.test(q)?'Preparing a package…':/\b(code|program|javascript|python|java)\b/i.test(q)?'Working on code…':'Preparing your response…'));
+      pending.activityIcon=activityIcons[it.type]||(files.length?'📄':(/\b(zip|package|archive)\b/i.test(q)?'📦':/\b(code|program|javascript|python|java)\b/i.test(q)?'💻':'✦'));
+      if(it.type==='learn'&&it.url){
+        try{
+          const host=new URL(it.url).hostname;
+          pending.siteIcon='https://www.google.com/s2/favicons?domain='+encodeURIComponent(host)+'&sz=32';
+        }catch{}
+      }
+      render();
+    }
     let out;
 
     if(it.type==='learnfile'){
@@ -941,7 +1040,7 @@ async function send(){
       out=await request('/chat',{
         message:'Analyze the exact Knowledge record retrieved by the Worker. Explain its contents accurately. Do not invent missing information or claim lengths different from the retrieval metadata.',
         exactKnowledgeId:it.id,
-        history:current.filter(m=>m.content!=='Thinking…').slice(-14)
+        history:current.filter(m=>!m.working).slice(-14)
           .map(m=>({role:m.role,content:m.content})),
         memory,
         mode:'approval'
@@ -954,7 +1053,7 @@ async function send(){
       out=await request('/chat',{
         message:'Analyze the exact GitHub source file retrieved by the Worker. Use the source content and verification metadata. Do not claim a file was retrieved unless sourceVerification.success is true.',
         sourcePath:it.path,
-        history:current.filter(m=>m.content!=='Thinking…').slice(-14)
+        history:current.filter(m=>!m.working).slice(-14)
           .map(m=>({role:m.role,content:m.content})),
         memory,
         mode:'approval'
@@ -968,7 +1067,7 @@ async function send(){
 
       out=await request('/chat',{
         message:q,
-        history:current.filter(m=>m.content!=='Thinking…').slice(-14)
+        history:current.filter(m=>!m.working).slice(-14)
           .map(m=>({role:m.role,content:m.content})),
         knowledge:matches,
         memory,
