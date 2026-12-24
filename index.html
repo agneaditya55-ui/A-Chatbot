@@ -1082,9 +1082,28 @@ $('messages').addEventListener('click',async e=>{
 /* ===== MODALS ===== */
 function showApproval(d){
   const entry=d.entry||{};
-  $('approvalPreview').innerHTML=
-    '<p><b>'+esc(entry.title||d.title||'Learned content')+'</b></p>'+
-    '<p class="notice">'+esc((entry.summary||d.summary||'').slice(0,1800))+'</p>';
+  const summary=String(entry.summary||d.summary||'');
+  const fullText=String(entry.fullText||'');
+
+  $('approvalPreview').innerHTML=`
+    <p><b>${esc(entry.title||d.title||'Learned content')}</b></p>
+
+    <div class="notice">
+      <b>AI Summary</b>
+      <p>${esc(summary)}</p>
+      <p>Summary characters: ${summary.length}</p>
+    </div>
+
+    <hr>
+
+    <div class="notice">
+      <b>Original Knowledge Content</b>
+      <p>FullText characters: ${fullText.length}</p>
+    </div>
+
+    <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;">${esc(fullText||'No original content available.')}</pre>
+  `;
+
   $('approvalModal').classList.add('open');
 }
 
