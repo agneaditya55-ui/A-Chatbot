@@ -991,7 +991,7 @@ async function send(){
       }
             let answer=out.answer||out.summary||out.message||'No response.';
 
-      if(out.retrieval){
+            if(out.retrieval){
         const r=out.retrieval;
         answer+='\n\n---\nD1 RETRIEVAL VERIFICATION\n'+
           'Source: '+(r.source||'Unknown')+'\n'+
@@ -1001,6 +1001,20 @@ async function send(){
           'Summary length: '+String(r.summaryLength??'Unknown')+'\n'+
           'FullText length: '+String(r.fullTextLength??'Unknown')+'\n'+
           'Supplied FullText length: '+String(r.suppliedFullTextLength??'Unknown');
+      }
+
+      if(out.sourceVerification){
+        const s=out.sourceVerification;
+        answer+='\n\n---\nGITHUB SOURCE VERIFICATION\n'+
+          'Success: '+String(s.success===true)+'\n'+
+          'Repository: '+(s.repository||'Unknown')+'\n'+
+          'Branch: '+(s.branch||'Unknown')+'\n'+
+          'File: '+(s.path||'Unknown')+'\n'+
+          'GitHub SHA: '+(s.githubSha||'Unknown')+'\n'+
+          'Calculated SHA: '+(s.calculatedSha||'Unknown')+'\n'+
+          'SHA match: '+String(s.shaMatch===true)+'\n'+
+          'Verification: '+(s.verification||'Unknown')+'\n'+
+          'Character length: '+String(s.characterLength??'Unknown');
       }
       const extra={
         sources:out.sources||[],
