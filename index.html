@@ -391,7 +391,7 @@ svg{width:18px;height:18px;display:block;flex-shrink:0}
 <div class="composer-wrap">
 <button id="latest" hidden title="Jump to latest"></button><div id="files"></div><div class="composer">
 <button class="icon-btn" id="attachBtn" title="Attach file">📎</button>
-<input id="fileInput" type="file" hidden multiple accept=".txt,.md,.csv,.json,.html,.xml,.log,.js,.py">
+<input id="fileInput" type="file" hidden multiple accept=".txt,.md,.csv,.json,.html,.xml,.log,.js,.py,.css,.htm,.mjs,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.sql,.toml,.yaml,.yml">
 <textarea id="prompt" rows="1" placeholder="Message A+ GPT..."></textarea>
 <button class="send-btn" id="sendBtn" title="Send">↑</button>
 </div>
@@ -792,7 +792,7 @@ if(fence){
 const code=[];i++;
 while(i<lines.length&&!/^\s*```\s*$/.test(lines[i]))code.push(lines[i++]);
 if(i<lines.length)i++;
-html.push('<pre><span class="code-language">'+esc(fence[1]||'text')+'</span><button class="code-copy" type="button" aria-label="Copy code">Copy</button><code>'+esc(code.join('\n').trim())+'</code></pre>');
+html.push('<pre><span class="code-language">'+esc(fence[1]||'text')+'</span><button class="code-copy" type="button" aria-label="Copy code">Copy</button><code>'+esc(code.join('\n'))+'</code></pre>');
 continue;
 }
 if(line.includes('|')&&i+1<lines.length&&lines[i+1].includes('|')&&cells(lines[i+1]).every(c=>/^:?-{3,}:?$/.test(c))&&cells(line).length===cells(lines[i+1]).length){
@@ -858,6 +858,7 @@ return '<div class="suggestion-buttons">'+suggestions.map((s,i)=>
 ).join('')+'</div>';
 }
 function render(){
+if(fileChatId!==activeEnvironment+currentId)restoreFiles();
 $('latest').hidden=true;
 const box=$('messages');
 if(!current.length){
@@ -934,6 +935,7 @@ function deleteChat(id){
 if(chatRequestBusy||pendingLearn){alert("Finish the current reply or learning approval first.");return;}
 const c=chats.find(x=>x.id===id);if(!c)return;
 if(!confirm('Delete "'+c.title+'"?'))return;
+if(activeEnvironment==='testing')try{sessionStorage.removeItem(fileKey(id))}catch{}
 chats=chats.filter(x=>x.id!==id);
 if(!chats.length)chats=[{id:makeId(),title:'New chat',messages:[],createdAt:Date.now(),updatedAt:Date.now()}];
 if(currentId===id){currentId=chats[0].id;current=chats[0].messages;}
@@ -942,6 +944,8 @@ saveAll();render();
 
 /* ===== AUTH / API ===== */
 function clearAuth(msg=''){
+if(activeEnvironment==='testing')for(const c of chats)try{sessionStorage.removeItem(fileKey(c.id))}catch{}
+attachments=[];showFiles();
 authToken='';authExpiresAt=0;
 try{
 sessionStorage.removeItem(sessionTokenKey());
@@ -1197,13 +1201,17 @@ if(el)el.textContent=phase;
 }
 
 async function send(){
+if(reading){alert('File loading. Send again when ready.');return}
 if(chatRequestBusy||pendingLearn)return;
 const q=$('prompt').value.trim();
 if(!q&&!attachments.length)return;
 chatRequestBusy=true;
 
-const files=attachments.slice();
-attachments=[];
+const files=pickFiles(q);
+if(!files.length&&activeEnvironment==='testing'&&(/^(\/lines|\/learnfile)\b/i.test(q)||(!q.startsWith('/')&&(/\b(attachment|uploaded|attached)\b/i.test(q)||attachments.some(f=>f.off&&q.includes(f.name)))))){
+chatRequestBusy=false;alert('Attach or activate the requested file first.');return}
+if(!files.length&&!q){chatRequestBusy=false;return}
+if(activeEnvironment!=='testing')attachments=[];
 if(typeof showFiles==='function')showFiles();
 $('prompt').value='';
 $('prompt').style.height='auto';
@@ -1223,7 +1231,9 @@ render();
 }
 let out;
 
-if(it.type==='learnfile'){
+if(activeEnvironment==='testing'&&files.length){
+out=await request('/chat',{message:q||'Describe these files',contextFiles:files});
+}else if(it.type==='learnfile'){
 if(!files.length)throw Error('Attach a file first.');
 const f=files[0];
 if(!f.text)throw Error('File not parsed. Use TXT/MD/CSV/JSON/HTML/XML/JS/PY.');
@@ -1288,10 +1298,6 @@ out=await request('/chat',{
 message:q||'I attached a file. Please ask if you need an instruction.',
 history:current.filter(m=>!m.working).slice(0,-1).slice(-12)
 .map(m=>({role:m.role,content:m.content})),
-...(activeEnvironment==='testing'&&files.length?{
-attachmentCount:files.length,
-...(files.length===1?{fileName:files[0].name,fileText:files[0].text||''}:{})
-}:{}),
 knowledge:matches,
 memory,
 mode:'approval'
@@ -1370,10 +1376,10 @@ const code=pre?.querySelector('code');
 const codeText=code?code.textContent:(pre?.textContent||'').replace(/^Copy\s*/,'');
 try{
 if(navigator.clipboard&&window.isSecureContext){
-await navigator.clipboard.writeText(codeText.replace(/\s+$/,''));
+await navigator.clipboard.writeText(codeText);
 }else{
 const area=document.createElement('textarea');
-area.value=codeText.replace(/\s+$/,'');
+area.value=codeText;
 area.style.position='fixed';area.style.opacity='0';
 document.body.appendChild(area);area.select();
 const copied=document.execCommand('copy');area.remove();
@@ -1695,7 +1701,63 @@ checkHealth();
 $('importLegacyBtn').onclick=importLegacyDataToTesting;
 
 $('attachBtn').onclick=()=>$('fileInput').click();
+
+let reading=false,fileChatId;
+const fileKey=id=>'a+62:'+id;
+function rememberFiles(){
+if(activeEnvironment==='testing'){
+try{
+if(attachments.length)sessionStorage.setItem(fileKey(currentId),JSON.stringify(attachments));
+else sessionStorage.removeItem(fileKey(currentId));
+}catch{try{sessionStorage.removeItem(fileKey(currentId))}catch{}alert('Storage full. Files available until chat switch only.')}
+}
+showFiles();
+}
+function restoreFiles(){
+fileChatId=activeEnvironment+currentId;
+attachments=[];
+if(activeEnvironment==='testing')try{attachments=JSON.parse(sessionStorage.getItem(fileKey(currentId))||'[]')}catch{}
+showFiles();
+}
+async function readFiles(e){
+if(reading||chatRequestBusy||pendingLearn){e.target.value='';alert('Finish current request first.');return}
+const batch=[...e.target.files],id=fileChatId,token=authToken;
+if(!batch.length)return;
+if(new Set(batch.map(f=>f.name)).size!==batch.length){alert('Duplicate filenames. Rename one first.');return}
+e.target.value='';
+reading=$('sendBtn').disabled=true;
+try{
+let next=attachments.slice();
+for(const f of batch){
+if(f.size>100000||!f.size||f.name.length>180||!/\.(txt|md|csv|json|html?|xml|log|m?js|py|css|ts|jsx|tsx|java|c|cpp|h|sql|toml|ya?ml)$/i.test(f.name))throw Error('Choose UTF-8 text or code up to 100 KB.');
+const b=await f.arrayBuffer(),text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);
+if(!text.trim()||text.includes('\0'))throw Error('Unreadable file');
+const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
+next=next.filter(x=>x.name!==f.name);
+next.push({name:f.name,text,sha,size:f.size});
+}
+if(next.length>6||next.reduce((n,f)=>n+f.size,0)>100000)throw Error('Max 6 files, 100 KB combined. Remove an old file first.');
+if(token&&token===authToken&&id===fileChatId){
+attachments=next;
+for(const f of next)f.off=!batch.some(b=>b.name===f.name);
+rememberFiles();
+}
+}catch(err){alert(err.message+' · Selection unchanged.')}
+finally{reading=$('sendBtn').disabled=false}
+}
+function pickFiles(q){
+if(activeEnvironment!=='testing')return attachments.slice();
+if(/^\/(?!lines\b|learnfile\b)/i.test(q))return [];
+const named=attachments.filter(f=>!f.off&&q.includes(f.name));
+if(named.length)return named;
+if(attachments.some(f=>f.off&&q.includes(f.name)))return [];
+
+return attachments.filter(f=>!f.off);
+}
+
+
 $('fileInput').onchange=async e=>{
+if(activeEnvironment==='testing')return readFiles(e);
 for(const f of e.target.files){
 const textTypes=/\.(txt|md|csv|json|html|xml|log|js|py)$/i;
 if(f.size>2*1024*1024){alert(f.name+' exceeds 2 MB');continue;}
@@ -1773,7 +1835,7 @@ $('mobileOverlay').onclick=closeSidebar;
 $('closeSide').onclick=closeSidebar;
 
 /* ===== EVENTS ===== */
-$('environmentSelect').addEventListener('change',e=>{const old=activeEnvironment;setEnvironment(e.target.value);if(old!==activeEnvironment){attachments=[];showFiles();$('prompt').value=''}});
+$('environmentSelect').addEventListener('change',e=>{const old=activeEnvironment;setEnvironment(e.target.value);if(old!==activeEnvironment){restoreFiles();$('prompt').value=''}});
 $('sendBtn').onclick=send;
 $('prompt').addEventListener('keydown',e=>{
 if(e.key==='Enter'&&!e.shiftKey){
@@ -1788,7 +1850,8 @@ e.target.style.height=Math.min(180,e.target.scrollHeight)+'px';
 $('newChat').onclick=newChat;
 $('clearBtn').onclick=()=>{
 if(chatRequestBusy||pendingLearn)return;
-if(confirm('Clear messages in this chat?')){
+if(!reading&&confirm('Clear messages in this chat?')){
+attachments=[];rememberFiles();
 current=[];
 saveAll();render();
 }
@@ -1839,10 +1902,17 @@ const el=$(k);if(!el)continue;
 el.innerHTML=icon(k)+(captions[k]||'');el.setAttribute('aria-label',captions[k]||el.title);
 }
 function showFiles(){
-$('files').innerHTML=attachments.map((f,i)=>'<button class="secondary" data-remove="'+i+'">'+esc(f.name)+' ×</button>').join('');
-$('prompt').placeholder='Message A+ GPT…';
+const test=activeEnvironment==='testing';
+$('files').innerHTML=attachments.map((f,i)=>'<button class="secondary" data-pick="'+i+'" title="'+(f.sha||'')+'">'+(test?(f.off?'Off · ':'Active · '):'')+esc(f.name)+(test?' · '+f.size+' B':'')+'</button><button class="secondary" aria-label="Remove file" data-remove="'+i+'">×</button>').join('');
+$('prompt').placeholder=test&&attachments.some(f=>!f.off)?'Ask active files · Tap name to pause':'Message A+ GPT…';
 }
-$('files').onclick=e=>{if(e.target.dataset.remove!==undefined){attachments.splice(Number(e.target.dataset.remove),1);$('fileInput').value='';showFiles()}};
+$('files').onclick=e=>{
+if(reading||chatRequestBusy)return;
+const {pick,remove}=e.target.dataset;
+if(remove!=null)attachments.splice(+remove,1);
+else if(pick!=null&&activeEnvironment==='testing')attachments[pick].off=!attachments[pick].off;
+rememberFiles();
+};
 $('messages').onscroll=()=>{const m=$('messages');$('latest').hidden=m.scrollHeight-m.clientHeight-m.scrollTop<120};
 $('latest').onclick=()=>$('messages').scrollTop=$('messages').scrollHeight;
 let lastUsage=0;
