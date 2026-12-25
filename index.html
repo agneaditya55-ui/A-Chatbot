@@ -433,11 +433,58 @@ button.secondary:hover:not(:disabled){background:rgba(15,28,39,.95);border-color
       <p class="notice">Purana shared data alag se preserve hai. Agar tum chaho, ise sirf TESTING storage mein merge kar sakte ho. Production mein legacy data import nahi hoga.</p>
       <button class="secondary" id="importLegacyBtn" type="button">Import old data into Testing</button>
     </div>
+    <div class="field" id="krSettingsField" style="display:none">
+      <label>Knowledge Release</label>
+      <button type="button" class="secondary" id="krOpen">Update Production knowledge</button>
+      <p class="notice">Testing D1 → Production D1. New owner knowledge only. Preview and approval required.</p>
+    </div>
     <p class="notice">Testing aur Production ke chats, browser knowledge, memory aur settings alag-alag save hote hain. Worker secrets stay on server. Learning always requires your approval before D1 saving. External API key stays in this browser and is excluded from exported backups.</p>
     <div class="dialog-foot">
       <button class="secondary" id="closeSettings">Cancel</button>
       <button id="saveSettings">Save settings</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="krModal" role="dialog" aria-modal="true" aria-labelledby="krHeading">
+  <div class="dialog">
+    <h2 id="krHeading">Knowledge Release</h2>
+    <p class="notice" id="krDirection"></p>
+    <div class="field" id="krLoginField">
+      <label for="krLoginPassword">Destination owner password (if not already signed in)</label>
+      <input id="krLoginPassword" type="password" autocomplete="current-password">
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="secondary" id="krClose">Close</button>
+      <button type="button" class="secondary" id="krResume">Check last release</button>
+      <button type="button" id="krPreview">Prepare preview</button>
+    </div>
+    <p id="krMessage" role="status" aria-live="polite" style="white-space:pre-wrap"></p>
+    <section id="krSummary" hidden>
+      <h3>Release preview</h3>
+      <p id="krCounts" style="white-space:pre-wrap;line-height:1.7"></p>
+      <p class="notice" id="krManifest" style="overflow-wrap:anywhere"></p>
+      <div id="krRows" style="max-height:220px;overflow:auto"></div>
+      <div class="dialog-foot">
+        <button type="button" class="secondary" id="krPrev">Previous</button>
+        <button type="button" class="secondary" id="krNext">Next</button>
+      </div>
+      <p class="notice">Conflicts and destination-only records stay unchanged. No chats, browser memory, settings, or other tables are migrated.</p>
+      <div id="krApproval">
+        <div class="field">
+          <label for="krConfirmText" id="krConfirmLabel"></label>
+          <input id="krConfirmText" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="krApprovePassword">Confirm with destination owner password</label>
+          <input id="krApprovePassword" type="password" autocomplete="current-password">
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="secondary" id="krCancel">Cancel release</button>
+          <button type="button" id="krApprove" disabled>Approve and release</button>
+        </div>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -1377,8 +1424,163 @@ $('rejectSave').onclick=()=>{
   add('assistant','Okay, not saved.');
 };
 
+/* ===== KNOWLEDGE RELEASE v1 ===== */
+// The PILOT copy has a separate URL and role. Never point a pilot at live Production.
+const KR_DESTINATION = Object.freeze({role:'production',url:API_ENVIRONMENTS.production});
+let krState=null,krBusy=false,krToken='',krOffset=0;
+const krPhrase=()=> 'RELEASE '+KR_DESTINATION.role.toUpperCase();
+const krStorageKey='aplusgpt_last_knowledge_release_'+KR_DESTINATION.role;
+function krMessage(message){$('krMessage').textContent=message;}
+function krRefreshControls(){
+  for(const id of ['krClose','krPreview','krResume','krCancel','krPrev','krNext']) $(''+id).disabled=krBusy;
+  $('krApprove').disabled=krBusy||activeEnvironment!=='testing'||krState?.status!=='ready'||!krState?.newCount||
+    $('krConfirmText').value!==krPhrase()||!$('krApprovePassword').value||Date.now()>=krState.expires;
+  $('krPrev').disabled=krBusy||krOffset===0;
+  $('krNext').disabled=krBusy||!krState||krOffset+25>=krState.newCount+krState.conflictCount;
+}
+function krAssertTesting(){
+  if(activeEnvironment!=='testing'||!authToken||Date.now()>=authExpiresAt) throw Error('Log in to Testing before releasing knowledge.');
+  if(!KR_DESTINATION.url.startsWith('https://')||KR_DESTINATION.url.includes('REPLACE_')) throw Error('Pilot destination URL is not configured.');
+}
+async function krDestinationToken(){
+  krAssertTesting();
+  if(krToken){
+    const r=await fetch(KR_DESTINATION.url+'/skills',{headers:{authorization:'Bearer '+krToken},cache:'no-store'});
+    if(r.ok)return krToken;
+    krToken='';
+  }
+  // Only Production releases reuse the already isolated Production login session.
+  if(KR_DESTINATION.role==='production'){
+    let token='';try{if(Number(sessionStorage.getItem(sessionExpiryKey('production')))>Date.now())token=sessionStorage.getItem(sessionTokenKey('production'))||'';}catch{}
+    if(token){
+      const r=await fetch(KR_DESTINATION.url+'/skills',{headers:{authorization:'Bearer '+token},cache:'no-store'});
+      if(r.ok){krToken=token;return token;}
+    }
+  }
+  const password=$('krLoginPassword').value;
+  $('krLoginPassword').value='';
+  if(!password)throw Error('Enter the destination owner password in this dialog.');
+  const r=await fetch(KR_DESTINATION.url+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password}),cache:'no-store'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.token)throw Error(d.error||'Destination login failed.');
+  krToken=d.token;return krToken;
+}
+async function krCall(action,body={}){
+  krAssertTesting();
+  // No source rows, destination password, or release tokens go into browser storage.
+  const response=await fetch(KR_DESTINATION.url+'/knowledge/release/'+action,{
+    method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+krToken},
+    body:JSON.stringify({...body,expectedRole:KR_DESTINATION.role,sourceToken:authToken}),cache:'no-store'
+  });
+  const d=await response.json().catch(()=>({}));
+  if(response.status===401)krToken='';
+  if(!response.ok)throw Error(d.error||'Release request failed ('+response.status+').');
+  if(d.role!==KR_DESTINATION.role)throw Error('Wrong destination response.');
+  return d;
+}
+function krSaveId(id){try{sessionStorage.setItem(krStorageKey,id);}catch{}}
+function krGetId(){try{return sessionStorage.getItem(krStorageKey)||'';}catch{return '';}}
+function krRender(){
+  const s=krState;
+  $('krSummary').hidden=!s||!['ready','committed'].includes(s.status);
+  $('krApproval').style.display=s?.status==='ready'&&s.newCount?'block':'none';
+  if(!s){krRefreshControls();return;}
+  $('krCounts').textContent=
+    'New (insert only): '+s.newCount+'\nIdentical (skip): '+s.sameCount+
+    '\nConflicts (skip): '+s.conflictCount+'\nDestination-only (keep): '+s.destinationOnly;
+  $('krManifest').textContent='Release ID: '+s.id+'\nManifest SHA-256: '+s.manifest+
+    (s.status==='ready'?'\nExpires: '+new Date(s.expires).toLocaleTimeString():'');
+  if(s.status==='committed'){
+    $('krRows').replaceChildren();
+    krMessage('Verified at commit: '+s.inserted+' new knowledge records. Destination: '+s.role.toUpperCase()+'.');
+  }else if(s.status==='ready'&&!s.newCount)krMessage('No new records. Nothing will be written to knowledge.');
+  krRefreshControls();
+}
+async function krDetails(){
+  if(krState?.status!=='ready')return;
+  const d=await krCall('details',{id:krState.id,offset:krOffset});
+  if(d.manifest!==krState.manifest)throw Error('Preview changed. Start again.');
+  $('krRows').replaceChildren();
+  for(const item of d.items){
+    const row=document.createElement('div');row.style.cssText='border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere';
+    const label=document.createElement('strong');
+    label.textContent=item.disposition.toUpperCase()+' — '+(item.title||'(untitled)');
+    const details=document.createElement('p');details.className='notice';
+    details.textContent='ID: '+item.id+' | SHA-256: '+item.digest+
+      (item.disposition==='conflict'?' | Different fields: '+JSON.parse(item.diff).join(', '):'');
+    const inspect=document.createElement('button');inspect.type='button';inspect.className='secondary';inspect.textContent='Inspect raw record';
+    const raw=document.createElement('pre');raw.hidden=true;raw.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto';
+    inspect.onclick=()=>krWork(async()=>{
+      if(!raw.hidden){raw.hidden=true;return;}
+      const detail=await krCall('inspect',{id:krState.id,recordId:item.id});
+      if(detail.manifest!==krState.manifest)throw Error('Preview changed.');
+      raw.textContent='TESTING (exact stored values)\n'+JSON.stringify(detail.source,null,2)+'\n\nDESTINATION\n'+
+        (detail.otherOwnerConflict?'ID belongs to another owner; content not disclosed.':JSON.stringify(detail.destination,null,2));
+      raw.hidden=false;
+    });
+    row.append(label,details,inspect,raw);$('krRows').append(row);
+  }
+  krRefreshControls();
+}
+async function krWork(fn){
+  if(krBusy)return;krBusy=true;krRefreshControls();
+  try{await fn();}catch(e){krMessage(e.message+'\nNo automatic write retry. Use Check last release to verify the result.');}
+  finally{krBusy=false;krRefreshControls();}
+}
+async function krContinueScan(){
+  while(krState.status==='building'){
+    krMessage('Comparing live knowledge… '+(krState.newCount+krState.sameCount+krState.conflictCount)+' records scanned.');
+    krState=await krCall('scan',{id:krState.id});
+  }
+  krOffset=0;
+  if(krState.status==='ready')krMessage('Preview ready. Review the changes and approve inside this dialog.');
+  krRender();await krDetails();
+}
+$('krOpen').onclick=()=>{
+  if(activeEnvironment!=='testing')return;
+  krState=null;krToken='';krOffset=0;
+  $('krLoginPassword').value='';$('krApprovePassword').value='';$('krConfirmText').value='';
+  $('krRows').replaceChildren();
+  $('krDirection').textContent='TESTING → '+KR_DESTINATION.role.toUpperCase()+' | Only owner D1 knowledge';
+  $('krConfirmLabel').textContent='Type '+krPhrase()+' to approve this exact preview';
+  krMessage('Prepare a fresh comparison. The knowledge table will not change before approval.');
+  $('settingsModal').classList.remove('open');$('krModal').classList.add('open');krRender();
+};
+$('krClose').onclick=()=>{
+  krToken='';$('krLoginPassword').value='';$('krApprovePassword').value='';$('krConfirmText').value='';
+  $('krModal').classList.remove('open');
+};
+$('krPreview').onclick=()=>krWork(async()=>{
+  krState=null;krOffset=0;$('krConfirmText').value='';$('krApprovePassword').value='';$('krRows').replaceChildren();krRender();
+  await krDestinationToken();
+  krState=await krCall('start');krSaveId(krState.id);await krContinueScan();
+});
+$('krResume').onclick=()=>krWork(async()=>{
+  await krDestinationToken();const id=krGetId();if(!id)throw Error('No previous release in this browser tab.');
+  krState=await krCall('status',{id});krRender();
+  if(krState.status==='building')await krContinueScan();
+  else if(krState.status==='ready'){krMessage('Preview recovered. Review and approve if still valid.');krOffset=0;await krDetails();}
+  else if(krState.status==='cancelled')krMessage('Release cancelled. Create a new preview.');
+});
+$('krPrev').onclick=()=>krWork(async()=>{krOffset=Math.max(0,krOffset-25);await krDetails();});
+$('krNext').onclick=()=>krWork(async()=>{krOffset+=25;await krDetails();});
+$('krCancel').onclick=()=>krWork(async()=>{
+  krState=await krCall('cancel',{id:krState.id});$('krConfirmText').value='';$('krApprovePassword').value='';
+  krRender();if(krState.status==='cancelled')krMessage('Cancelled. Knowledge was not changed.');
+});
+$('krConfirmText').oninput=krRefreshControls;
+$('krApprovePassword').oninput=krRefreshControls;
+$('krApprove').onclick=()=>krWork(async()=>{
+  if(krState?.status!=='ready'||$('krConfirmText').value!==krPhrase()||!$('krApprovePassword').value)throw Error('Approval required.');
+  const password=$('krApprovePassword').value;$('krApprovePassword').value='';
+  krMessage('Applying approved insert-only release…');
+  krState=await krCall('approve',{id:krState.id,manifest:krState.manifest,confirmation:krPhrase(),password});
+  $('krConfirmText').value='';krRender();
+});
+
 /* ===== SETTINGS / MISC ===== */
 function openSettings(){
+  $('krSettingsField').style.display=activeEnvironment==='testing'?'grid':'none';
   updateLegacyImportUI();
   $('apiUrl').value=apiBase();$('apiUrl').readOnly=true;
   $('externalEndpoint').value=cfg.externalEndpoint;
