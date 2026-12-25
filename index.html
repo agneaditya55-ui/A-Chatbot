@@ -529,6 +529,7 @@ let d1KnowledgeCount=null;
 let memory={facts:[]};
 let stats={messagesTotal:0,researchCount:0,learnCount:0,topicsLearned:0};
 let pendingLearn=null;
+let chatRequestBusy=false;
 let attachments=[];
 let authToken='';
 let authExpiresAt=0;
@@ -561,6 +562,7 @@ function environmentDataKey(env=activeEnvironment){
 function setEnvironment(value){
   const next=value==='production'?'production':'testing';
   if(next===activeEnvironment){applyEnvironmentUI();return;}
+  if(chatRequestBusy||pendingLearn){alert('Finish the current reply or learning approval before switching environments.');applyEnvironmentUI();return;}
 
   const warning=next==='production'
     ?'Switch to PRODUCTION? This connects to the LIVE Worker and LIVE D1 database. Testing and Production browser data remain separate.'
@@ -878,11 +880,13 @@ function add(role,content,extra={}){
   saveAll();render();
 }
 function newChat(){
+  if(chatRequestBusy||pendingLearn){alert("Finish the current reply or learning approval first.");return;}
   const c={id:makeId(),title:'New chat',messages:[],createdAt:Date.now(),updatedAt:Date.now()};
   chats.unshift(c);currentId=c.id;current=c.messages;
   saveAll();render();closeSidebar();$('prompt').focus();
 }
 function switchChat(id){
+  if(chatRequestBusy||pendingLearn){alert("Finish the current reply or learning approval first.");return;}
   const c=chats.find(x=>x.id===id);if(!c)return;
   currentId=id;current=c.messages;saveAll();render();closeSidebar();
 }
@@ -895,6 +899,7 @@ function renameChat(id){
   c.title=clean;c.updatedAt=Date.now();saveAll();render();
 }
 function deleteChat(id){
+  if(chatRequestBusy||pendingLearn){alert("Finish the current reply or learning approval first.");return;}
   const c=chats.find(x=>x.id===id);if(!c)return;
   if(!confirm('Delete "'+c.title+'"?'))return;
   chats=chats.filter(x=>x.id!==id);
@@ -1036,7 +1041,7 @@ function intent(q){
   if(/^\/research\s+/i.test(q)){
     return {type:'research',q:q.replace(/^\/research\s+/i,'')};
   }
-  if(/^research\s+/i.test(q)){
+  if(activeEnvironment!=='testing'&&/^research\s+/i.test(q)){
     return {type:'research',q:q.replace(/^research\s+/i,'')};
   }
 
@@ -1052,7 +1057,7 @@ function intent(q){
   }
 
   const u=q.match(/https?:\/\/[^\s]+/);
-  if(u&&/(learn|website|site|seekh|padh)/i.test(q)){
+  if(activeEnvironment!=='testing'&&u&&/(learn|website|site|seekh|padh)/i.test(q)){
     return {type:'learn',url:u[0].replace(/[),.;]+$/,'')};
   }
 
@@ -1099,8 +1104,10 @@ function parseLearningNote(raw){
 }
 
 async function send(){
+  if(chatRequestBusy||pendingLearn)return;
   const q=$('prompt').value.trim();
   if(!q&&!attachments.length)return;
+  chatRequestBusy=true;
 
   const files=attachments.slice();
   attachments=[];
@@ -1212,9 +1219,13 @@ async function send(){
       }).slice(0,5);
 
       out=await request('/chat',{
-        message:q,
-        history:current.filter(m=>!m.working).slice(-14)
+        message:q||'I attached a file. Please ask if you need an instruction.',
+        history:current.filter(m=>!m.working).slice(0,-1).slice(-12)
           .map(m=>({role:m.role,content:m.content})),
+        ...(activeEnvironment==='testing'&&files.length?{
+          attachmentCount:files.length,
+          ...(files.length===1?{fileName:files[0].name,fileText:files[0].text||''}:{})
+        }:{}),
         knowledge:matches,
         memory,
         mode:'approval'
@@ -1224,7 +1235,7 @@ async function send(){
     current.pop();
 
     if(out.pendingApproval){
-      pendingLearn=out;
+      pendingLearn={...out,proposalEnvironment:activeEnvironment};
       showApproval(out);
       add('assistant',out.message||'Ready for approval.',{sources:out.sources||[]});
     }else{
@@ -1235,6 +1246,10 @@ async function send(){
         fetchD1Count();
       }
             let answer=out.answer||out.summary||out.message||'No response.';
+      if(out.toolRouting&&!['chat','code_run'].includes(out.toolRouting.action)){
+        const t=out.toolRouting;
+        answer+='\n\n---\nTool: '+String(t.action)+' | Status: '+String(t.status);
+      }
 
             if(out.retrieval){
         const r=out.retrieval;
@@ -1273,6 +1288,7 @@ async function send(){
     current.pop();
     add('assistant','⚠️ '+e.message);
   }finally{
+    chatRequestBusy=false;
     $('sendBtn').disabled=false;
     $('prompt').focus();
   }
@@ -1374,6 +1390,7 @@ function showApproval(d){
     <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;">${esc(fullText||'No original content available.')}</pre>
   `;
 
+  $('approveSave').disabled=!(entry.id&&summary.trim()&&fullText.trim());
   $('approvalModal').classList.add('open');
 }
 
@@ -1385,7 +1402,8 @@ $('approveSave').onclick=async()=>{
   $('approveSave').textContent='Saving…';
 
   try{
-    if(!pending.entry?.id||!pending.entry?.summary){
+    if(pending.proposalEnvironment!==activeEnvironment)throw Error('Environment changed. Prepare a new proposal in the correct environment.');
+    if(!pending.entry?.id||!String(pending.entry?.summary||'').trim()||!String(pending.entry?.fullText||'').trim()){
       throw Error('The prepared knowledge entry is incomplete; nothing was saved.');
     }
     const d=await request('/knowledge/save',{entry:pending.entry});
