@@ -323,6 +323,34 @@ svg{width:18px;height:18px;display:block;flex-shrink:0}
 #usageInfo{font-variant-numeric:tabular-nums}
 #quota:not([value]){opacity:.4}
 @media(max-width:420px){.topbar .icon-btn{padding:7px}.topbar-left{gap:1px}.topbar-title{font-size:11px}.env-switch{margin:0}}
+  .copy-all-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  margin-top: 8px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 7px;
+  background: rgba(255,255,255,.035);
+  color: #b5b5b5;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  width: auto;
+  min-height: 28px;
+  transition: .18s ease;
+}
+
+.copy-all-btn:hover {
+  color: #ffb45c;
+  border-color: rgba(255,166,65,.45);
+  background: rgba(255,166,65,.07);
+}
+
+.copy-all-btn:active {
+  transform: scale(.96);
+}
 </style>
 </head>
 <body>
@@ -488,6 +516,9 @@ svg{width:18px;height:18px;display:block;flex-shrink:0}
 <div class="modal" id="approvalModal">
 <div class="dialog">
 <h2>Save learned knowledge?</h2>
+<div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+  <button type="button" class="copy-all-btn knowledge-copy">⧉ Copy All</button>
+</div>
 <div id="approvalPreview"></div>
 <div class="dialog-foot">
 <button class="secondary" id="rejectSave">Don't save</button>
@@ -876,6 +907,7 @@ const isUser=m.role==='user';
           ${m.suggestions&&m.suggestions.length?renderSuggestions(m.suggestions):''}
           ${m.sources&&m.sources.length?'<div class="sources"><b>Sources</b>'+m.sources.map(s=>/^https?:\/\//i.test(String(s.url||''))?`<a target="_blank" rel="noopener noreferrer" href="${esc(s.url)}">${esc(s.title||s.url)}</a>`:`<span class="source-label">${esc(s.title||s.url||'Source')}</span>`).join('')+'</div>':''}
           ${m.meta?'<div class="meta">'+esc(m.meta)+'</div>':''}
+${!isUser&&!m.working?'<button type="button" class="copy-all-btn response-copy">⧉ Copy All</button>':''}
         </div>
       </div>`;
 }).join('');
@@ -1368,6 +1400,76 @@ $('sendBtn').disabled=false;
 $('prompt').focus();
 }
 }
+
+async function copyCompleteText(btn, value){
+  const originalLabel = '⧉ Copy All';
+  try {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch(e) {
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      try {
+        area.select();
+        if(!document.execCommand('copy')){
+          throw Error('Clipboard unavailable');
+        }
+      } finally {
+        area.remove();
+      }
+    }
+    btn.textContent = '✓ Copied!';
+  } catch(e) {
+    btn.textContent = 'Copy failed';
+  }
+  setTimeout(()=>{
+    btn.textContent = originalLabel;
+  },1500);
+}
+
+document.addEventListener('click', async e=>{
+  const btn = e.target.closest('.copy-all-btn');
+  if(!btn)return;
+
+  if(btn.classList.contains('response-copy')){
+    const idx = Number(btn.closest('.msg')?.dataset.idx);
+    const m = current[idx];
+    if(!m)return;
+
+    const parts = [String(m.content||'')];
+
+    if(m.execution){
+      parts.push(
+        'EXECUTION DETAILS\n'+
+        JSON.stringify(m.execution,null,2)
+      );
+    }
+
+    if(m.sources?.length){
+      parts.push('SOURCES\n'+m.sources.map(s=>
+        [s.title,s.url].filter(Boolean).join('\n')
+      ).join('\n\n'));
+    }
+
+    if(m.meta)parts.push(String(m.meta));
+
+    await copyCompleteText(btn,parts.join('\n\n---\n\n'));
+  }
+
+  if(btn.classList.contains('knowledge-copy')){
+    const preview = $('approvalPreview');
+    const title = $('approvalModal').querySelector('h2,h3');
+    const value = [
+      title?.textContent||'Save learned knowledge?',
+      preview.innerText
+    ].join('\n\n');
+
+    await copyCompleteText(btn,value);
+  }
+});
 
 /* ===== SUGGESTION CLICK HANDLER ===== */
 $('messages').addEventListener('click',async e=>{
