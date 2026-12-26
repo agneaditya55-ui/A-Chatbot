@@ -616,7 +616,8 @@ content:String(m.content??''),
 sources:Array.isArray(m.sources)?m.sources:[],
 meta:String(m.meta??''),
 suggestions:Array.isArray(m.suggestions)?m.suggestions:[],
-execution:m.execution||null
+execution:m.execution||null,
+attachmentReceipt:Array.isArray(m.attachmentReceipt)?m.attachmentReceipt.filter(f=>f&&typeof f.name==="string"&&/^[a-f0-9]{64}$/.test(f.sha)).slice(0,6):[]
 };
 }
 function normaliseChat(c,index){
@@ -1208,7 +1209,7 @@ if(!q&&!attachments.length)return;
 chatRequestBusy=true;
 
 const files=pickFiles(q);
-if(!files.length&&activeEnvironment==='testing'&&(/^(\/lines|\/learnfile)\b/i.test(q)||(!q.startsWith('/')&&(/\b(attachment|uploaded|attached)\b/i.test(q)||attachments.some(f=>f.off&&q.includes(f.name)))))){
+if(!files.length&&activeEnvironment==='testing'&&attachmentIntent(q,attachments)==='file'){
 chatRequestBusy=false;alert('Attach or activate the requested file first.');return}
 if(!files.length&&!q){chatRequestBusy=false;return}
 if(activeEnvironment!=='testing')attachments=[];
@@ -1232,7 +1233,7 @@ render();
 let out;
 
 if(activeEnvironment==='testing'&&files.length){
-out=await request('/chat',{message:q||'Describe these files',contextFiles:files});
+out=await request('/chat',{message:q||'Describe these files',contextFiles:files,history:current.filter(m=>!m.working).slice(0,-1).slice(-6).map(m=>({role:m.role,content:String(m.content||'').slice(0,800)}))});
 }else if(it.type==='learnfile'){
 if(!files.length)throw Error('Attach a file first.');
 const f=files[0];
@@ -1310,7 +1311,7 @@ current.pop();
 if(out.pendingApproval){
 pendingLearn={...out,proposalEnvironment:activeEnvironment};
 showApproval(out);
-add('assistant',out.message||'Ready for approval.',{sources:out.sources||[]});
+add('assistant',out.message||'Ready for approval.',{sources:out.sources||[],...(files.length?{attachmentReceipt:checkedReceipt(out,files)}:{})});
 }else{
 if(out.saved===true&&out.verified===true&&out.entry){
 knowledge.unshift(out.entry);
@@ -1353,6 +1354,7 @@ const extra={
 sources:out.sources||[],
 meta:out.saved===true&&out.verified===true?'Saved to knowledge':''
 };
+if(files.length&&activeEnvironment==='testing')extra.attachmentReceipt=checkedReceipt(out,files);
 if(out.execution)extra.execution=out.execution;
 if(out.suggestions&&out.suggestions.length)extra.suggestions=out.suggestions;
 add('assistant',answer,extra);
@@ -1459,6 +1461,7 @@ const fullText=String(entry.fullText||'');
     <div class="notice">
       <b>Original Knowledge Content</b>
       <p>FullText characters: ${fullText.length}</p>
+      ${d.learningSection?'<p>'+esc(d.learningSection.partial?'Section only: L'+d.learningSection.start+'–'+d.learningSection.end+' / '+d.learningSection.totalLines:'Complete file: '+d.learningSection.totalLines+' lines')+'</p><p>'+esc('Source SHA-256: '+d.learningSection.sha)+'</p><p>'+esc('Section SHA-256: '+d.learningSection.sectionSha)+'</p>':''}
     </div>
 
     <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;">${esc(fullText||'No original content available.')}</pre>
@@ -1480,6 +1483,11 @@ if(pending.proposalEnvironment!==activeEnvironment)throw Error('Environment chan
 if(!pending.entry?.id||!String(pending.entry?.summary||'').trim()||!String(pending.entry?.fullText||'').trim()){
 throw Error('The prepared knowledge entry is incomplete; nothing was saved.');
 }
+if(pending.learningSection){
+const sec=pending.learningSection,original=String(pending.entry.fullText);
+const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original))),v=>v.toString(16).padStart(2,'0')).join('');
+if(original.length!==sec.chars||sha!==sec.sectionSha)throw Error('Original section integrity check failed. Nothing saved.');
+}
 const d=await request('/knowledge/save',{entry:pending.entry});
 if(d.saved!==true||d.verified!==true||d.persistent!==true){
 throw Error('The Worker did not confirm a persistent, verified D1 save. The note is NOT marked as saved.');
@@ -1489,7 +1497,13 @@ if(!entry?.id)throw Error('The Worker returned no saved entry ID.');
 
 // Independently read the test database after the write; do not trust a success flag alone.
 const snapshot=await fetchD1Snapshot();
-if(!snapshot.persistent||!snapshot.entries.some(item=>item.id===entry.id)){
+if(pending.learningSection){
+const r=await fetch(apiBase()+'/knowledge?id='+encodeURIComponent(entry.id),{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+if(!r.ok)throw Error('Exact section read-back failed.');
+const exact=await r.json(),saved=exact.entries?.[0];
+if(exact.persistent!==true||exact.exactMatch!==true||saved?.id!==pending.entry.id||saved.fullText!==pending.entry.fullText||saved.summary!==pending.entry.summary||saved.title!==pending.entry.title||saved.sourceUrl!==pending.entry.sourceUrl)throw Error('Saved section could not be verified exactly.');
+}
+if(!snapshot.persistent||(!pending.learningSection&&!snapshot.entries.some(item=>item.id===entry.id))){
 throw Error('The saved ID was not found in the D1 read-back. The UI will NOT mark it as saved.');
 }
 
@@ -1723,7 +1737,7 @@ async function readFiles(e){
 if(reading||chatRequestBusy||pendingLearn){e.target.value='';alert('Finish current request first.');return}
 const batch=[...e.target.files],id=fileChatId,token=authToken;
 if(!batch.length)return;
-if(new Set(batch.map(f=>f.name)).size!==batch.length){alert('Duplicate filenames. Rename one first.');return}
+if(new Set(batch.map(f=>f.name.toLowerCase())).size!==batch.length){alert('Duplicate filenames. Rename one first.');return}
 e.target.value='';
 reading=$('sendBtn').disabled=true;
 try{
@@ -1733,7 +1747,7 @@ if(f.size>100000||!f.size||f.name.length>180||!/\.(txt|md|csv|json|html?|xml|log
 const b=await f.arrayBuffer(),text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);
 if(!text.trim()||text.includes('\0'))throw Error('Unreadable file');
 const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
-next=next.filter(x=>x.name!==f.name);
+next=next.filter(x=>x.name.toLowerCase()!==f.name.toLowerCase());
 next.push({name:f.name,text,sha,size:f.size});
 }
 if(next.length>6||next.reduce((n,f)=>n+f.size,0)>100000)throw Error('Max 6 files, 100 KB combined. Remove an old file first.');
@@ -1745,16 +1759,55 @@ rememberFiles();
 }catch(err){alert(err.message+' · Selection unchanged.')}
 finally{reading=$('sendBtn').disabled=false}
 }
-function pickFiles(q){
-if(activeEnvironment!=='testing')return attachments.slice();
-if(/^\/(?!lines\b|learnfile\b)/i.test(q))return [];
-const named=attachments.filter(f=>!f.off&&q.includes(f.name));
-if(named.length)return named;
-if(attachments.some(f=>f.off&&q.includes(f.name)))return [];
-
-return attachments.filter(f=>!f.off);
+// Phase 6.3: route explicit file requests; active files are not implicit instructions.
+function attachmentIntent(q,files=[]){
+  q=String(q||"").trim();
+  if(!q)return files.length?"file":"other";
+  if(/^\/(?:lines|learnfile)\b/i.test(q))return "file";
+  if(q.startsWith("/"))return "other";
+  const named=files.some(f=>f&&typeof f.name==="string"&&f.name&&q.toLowerCase().includes(f.name.toLowerCase()));
+  const own=/\b(?:apn[aei]|own|project|tumhar[aei]|your)\s+(?:system|project|backend|frontend|worker\.js|index\.html|source|sandbox|files?)\b|\bgithub\b|\b(?:sandbox|production)\s+branch\b/i.test(q);
+  if(own)return "other";
+  if(named)return "file";
+  if(/\b(?:worker\.js|index\.html|storage\.html|schema\.sql|wrangler\.toml|README\.md|AGENTS\.md)\b/i.test(q))return "other";
+  // Chat code execution references must still use the existing signed run workflow.
+  if(!/\b(?:file|attachment|attached|uploaded|document)\b|फाइल|फ़ाइल/i.test(q)&&/\b(?:execute|run|chalao|chalana|chalakar|compile)\b|चलाओ|चलाना/i.test(q))return "other";
+  const strongRef=/\b(?:attachments?|attached|uploaded|is(?:i)?\s+(?:game|html|file|document)|yeh?\s+(?:game|file|document)|this\s+(?:game|file|document)|same\s+(?:file|game)|previous\s+file|pichhl[ei]\s+file)\b|इस फाइल|इस फ़ाइल|इस गेम|इसी गेम/i.test(q);
+  const lines=/\b(?:lines?|lineno)\s*(?:(?:no\.?|number|range)\s*)?\d+|पंक्ति\s*\d+|लाइन\s*\d+/i.test(q);
+  if(lines||strongRef)return "file";
+  if(files.length&&/\b(?:files?|documents?)\b|फाइल|फ़ाइल/i.test(q))return "file";
+  if(files.length&&/\b(?:original|actual|exact|verbatim)\s+(?:code|snippet|lines?)\b|(?:code|snippet)\s+(?:mat|nahi)\s+dikha|\b(?:isko|ise|isi|usme|it|that)\b.{0,45}\b(?:explain|samjhao|inspect|analy[sz]e|code|sikh|seekh)\b/i.test(q))return "file";
+  // Standalone researched topics, new programs, and D1 queries must not be swallowed.
+  if(/\b(?:research|look up|search|retrieve|d1|knowledge id|record id|execute|run|chalao|write|generate|create|banao|likho)\b|रिसर्च|शोध|चलाओ|बनाओ/i.test(q))return "other";
+  if(/\b(?:learn|sikh|seekh|sikho|seekho|yaad)\b|सीख/i.test(q))return "other";
+  if(/\b(?:describe|analy[sz]e|inspect|explain|samjhao|compare|summary|summarize|audit|check)\b|समझाओ|बताओ/i.test(q)&&files.length&&q.split(/\s+/).length<=4){
+    // Bare commands ("describe", "compare both") are implicit attachment actions.
+    if(/^(?:(?:bhai|sir|please)[,\s]+)*(?:describe|analy[sz]e|inspect|explain|samjhao|compare|summary|summarize|audit|check)(?:\s+(?:it|this|these|both|them|karo|kar|lo|do|please))*[?.!]?$/i.test(q))return "file";
+  }
+  return "other";
 }
 
+function pickFiles(q){
+if(activeEnvironment!=='testing')return attachments.slice();
+if(attachmentIntent(q,attachments)!=='file')return [];
+const hasName=f=>String(q).toLowerCase().includes(f.name.toLowerCase());
+const named=attachments.filter(hasName);
+if(named.length)return named.some(f=>f.off)?[]:named;
+const active=attachments.filter(f=>!f.off);
+if(active.length<=1)return active;
+if(/\b(?:compare|both|all|these|dono|sab|multiple|files)\b|दोनों|सभी/i.test(q))return active;
+// A singular follow-up uses the immediately preceding verified file receipt.
+// The original bytes must still be active and have the identical digest.
+const prior=current.at(-1);
+if(prior?.role==='assistant'&&prior.attachmentReceipt?.length===1){
+const ref=prior.attachmentReceipt[0],same=active.find(f=>f.name===ref.name&&f.sha===ref.sha);
+if(same)return [same];
+}
+return active; // worker asks to choose one for exact excerpts/learning.
+}
+function checkedReceipt(out,files){
+return Array.isArray(out.attachmentReceipt)?out.attachmentReceipt.filter(r=>r&&files.some(f=>f.name===r.name&&f.sha===r.sha)).slice(0,6):[];
+}
 
 $('fileInput').onchange=async e=>{
 if(activeEnvironment==='testing')return readFiles(e);
@@ -1904,7 +1957,7 @@ el.innerHTML=icon(k)+(captions[k]||'');el.setAttribute('aria-label',captions[k]|
 function showFiles(){
 const test=activeEnvironment==='testing';
 $('files').innerHTML=attachments.map((f,i)=>'<button class="secondary" data-pick="'+i+'" title="'+(f.sha||'')+'">'+(test?(f.off?'Off · ':'Active · '):'')+esc(f.name)+(test?' · '+f.size+' B':'')+'</button><button class="secondary" aria-label="Remove file" data-remove="'+i+'">×</button>').join('');
-$('prompt').placeholder=test&&attachments.some(f=>!f.off)?'Ask active files · Tap name to pause':'Message A+ GPT…';
+$('prompt').placeholder=test&&attachments.some(f=>!f.off)?'Ask about a file by name · Tap name to pause':'Message A+ GPT…';
 }
 $('files').onclick=e=>{
 if(reading||chatRequestBusy)return;
