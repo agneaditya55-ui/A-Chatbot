@@ -1264,8 +1264,9 @@ render();
 }
 let out;
 
-if(activeEnvironment==='testing'&&/^\/(find|diff|stats|json)\b/i.test(q)){
-out=localTool(q,files);
+const fileCommand=naturalFileCommand(q,files);
+if(activeEnvironment==='testing'&&fileCommand){
+out=localTool(fileCommand,files);
 }else if(activeEnvironment==='testing'&&files.length){
 if(files.reduce((sum,f)=>sum+f.size,0)>100000)throw Error('Select active files totaling up to 100 KB for AI. Pause another file or select a smaller section.');
 out=await request('/chat',{message:q||'Describe these files',contextFiles:files,history:current.filter(m=>!m.working).slice(0,-1).slice(-6).map(m=>({role:m.role,content:String(m.content||'').slice(0,800)}))});
@@ -1905,6 +1906,14 @@ function csvRows(s){
   }
   if(rows.length<2||rows.some(r=>r.length!==rows[0].length)||rows[0].length>200)throw Error('Expected a CSV header and equal-width rows, up to 200 columns.');
   return rows;
+}
+function naturalFileCommand(q,files){
+  if(/^\/(find|diff|stats|json)\b/i.test(q))return q;
+  if(!files.length||/\b(?:don't|do not|never|mat karo|learn|save)\b/i.test(q))return null;
+  if(files.length===2&&/\b(?:compare|diff|difference)\b/i.test(q)&&/\b(?:files|attachments|line)\b/i.test(q))return '/diff';
+  if(files.length===1&&/\.json$/i.test(files[0].name)&&/\b(?:validate|valid|syntax|check)\b/i.test(q))return '/json';
+  if(files.length===1&&/\.csv$/i.test(files[0].name)&&/\b(?:sum|average|mean|statistics|stats|minimum|maximum)\b/i.test(q))return '/stats';
+  return null;
 }
 function localTool(q,files){
   const cmd=q.split(/\s/)[0].toLowerCase(),output=[];
