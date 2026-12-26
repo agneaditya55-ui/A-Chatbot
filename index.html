@@ -824,7 +824,7 @@ if(fence){
 const code=[];i++;
 while(i<lines.length&&!/^\s*```\s*$/.test(lines[i]))code.push(lines[i++]);
 if(i<lines.length)i++;
-html.push('<pre><span class="code-language">'+esc(fence[1]||'text')+'</span><button class="code-copy" type="button" aria-label="Copy code">Copy</button><code>'+esc(code.join('\n'))+'</code></pre>');
+html.push('<pre><span class="code-language">'+esc(fence[1]||'text')+'</span><button class="save-txt" style="position:absolute;right:68px;top:7px;padding:5px 8px;font-size:12px" type="button" aria-label="Save code as text">TXT ↓</button><button class="code-copy" type="button" aria-label="Copy code">Copy</button><code>'+esc(code.join('\n'))+'</code></pre>');
 continue;
 }
 if(line.includes('|')&&i+1<lines.length&&lines[i+1].includes('|')&&cells(lines[i+1]).every(c=>/^:?-{3,}:?$/.test(c))&&cells(line).length===cells(lines[i+1]).length){
@@ -857,7 +857,7 @@ return html.join('');
 
 function welcomeHTML(){
 return `<div class="welcome"><div class="core" aria-hidden="true"><canvas id="wave" width="1200" height="340"></canvas><div class="emblem"></div></div>
-<h1>What shall we <span>explore?</span></h1><p>Ask A+ GPT in Hindi, Hinglish or English.</p>
+<h1>What shall we <span>explore?</span></h1><p>Ask A+ GPT in Hindi, Hinglish or English.</p>${activeEnvironment==='testing'?'<button class="secondary" style="margin-bottom:12px" data-prompt="/tools">Tools & commands</button>':''}
 <div class="chips">${[['research','Research','Research a topic: '],['learn','Learn','Please learn this: '],['code','Write code','Write a program that '],['source','Inspect source','Analyze my worker.js and explain its structure.']].map(([key,label,q])=>'<button data-prompt="'+esc(q)+'">'+icon(key)+label+'</button>').join('')}</div></div>`;
 }
 /* ===== RENDERING ===== */
@@ -907,7 +907,7 @@ const isUser=m.role==='user';
           ${m.suggestions&&m.suggestions.length?renderSuggestions(m.suggestions):''}
           ${m.sources&&m.sources.length?'<div class="sources"><b>Sources</b>'+m.sources.map(s=>/^https?:\/\//i.test(String(s.url||''))?`<a target="_blank" rel="noopener noreferrer" href="${esc(s.url)}">${esc(s.title||s.url)}</a>`:`<span class="source-label">${esc(s.title||s.url||'Source')}</span>`).join('')+'</div>':''}
           ${m.meta?'<div class="meta">'+esc(m.meta)+'</div>':''}
-${!isUser&&!m.working?'<button type="button" class="copy-all-btn response-copy">⧉ Copy All</button>':''}
+${!isUser&&!m.working?'<button type="button" class="copy-all-btn response-copy">⧉ Copy All</button> <button type="button" class="copy-all-btn save-txt">TXT ↓</button>':''}
         </div>
       </div>`;
 }).join('');
@@ -1264,7 +1264,10 @@ render();
 }
 let out;
 
-if(activeEnvironment==='testing'&&files.length){
+if(activeEnvironment==='testing'&&/^\/(find|diff|stats|json)\b/i.test(q)){
+out=localTool(q,files);
+}else if(activeEnvironment==='testing'&&files.length){
+if(files.reduce((sum,f)=>sum+f.size,0)>100000)throw Error('Select active files totaling up to 100 KB for AI. Pause another file or select a smaller section.');
 out=await request('/chat',{message:q||'Describe these files',contextFiles:files,history:current.filter(m=>!m.working).slice(0,-1).slice(-6).map(m=>({role:m.role,content:String(m.content||'').slice(0,800)}))});
 }else if(it.type==='learnfile'){
 if(!files.length)throw Error('Attach a file first.');
@@ -1282,6 +1285,7 @@ answer:'Use /learn followed by a website URL or note text. Example: /learn Title
 };
 }else if(it.type==='learntext'){
 const note=parseLearningNote(it.text);
+if(activeEnvironment==='testing'&&note.content.length>15000)throw Error('Choose up to 15,000 characters per note. Nothing saved.');
 out=await request('/learn',{
 title:note.title,
 text:note.content,
@@ -1315,6 +1319,7 @@ answer:'GitHub se approved project file read karne ke liye /source ke baad file 
 out=await request('/chat',{
 message:'Analyze the exact GitHub source file retrieved by the Worker. Use the source content and verification metadata. Do not claim a file was retrieved unless sourceVerification.success is true.',
 sourcePath:it.path,
+...(activeEnvironment==='testing'?{sourceMode:'audit'}:{}),
 history:current.filter(m=>!m.working).slice(-14)
 .map(m=>({role:m.role,content:m.content})),
 memory,
@@ -1473,6 +1478,18 @@ document.addEventListener('click', async e=>{
 
 /* ===== SUGGESTION CLICK HANDLER ===== */
 $('messages').addEventListener('click',async e=>{
+const download=e.target.closest('.save-txt');
+if(download){
+  const code=download.closest('pre')?.querySelector('code');
+  const message=current[Number(download.closest('.msg')?.dataset.idx)];
+  const value=code?code.textContent:message?.content;
+  if(typeof value!=='string')return;
+  const link=document.createElement('a');
+  const href=URL.createObjectURL(new Blob([value],{type:'text/plain;charset=utf-8'}));
+  link.href=href;link.download=(code?'APlus-code-':'APlus-reply-')+Date.now()+'.txt';
+  document.body.appendChild(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(href),30000);return;
+}
 const copyBtn=e.target.closest('.code-copy');
 if(copyBtn){
 const pre=copyBtn.closest('pre');
@@ -1554,7 +1571,7 @@ const fullText=String(entry.fullText||'');
 
     <div class="notice">
       <b>AI Summary</b>
-      <p>${esc(summary)}</p>
+      <p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(summary)}</p>
       <p>Summary characters: ${summary.length}</p>
     </div>
 
@@ -1563,7 +1580,7 @@ const fullText=String(entry.fullText||'');
     <div class="notice">
       <b>Original Knowledge Content</b>
       <p>FullText characters: ${fullText.length}</p>
-      ${d.learningSection?'<p>'+esc(d.learningSection.partial?'Section only: L'+d.learningSection.start+'–'+d.learningSection.end+' / '+d.learningSection.totalLines:'Complete file: '+d.learningSection.totalLines+' lines')+'</p><p>'+esc('Source SHA-256: '+d.learningSection.sha)+'</p><p>'+esc('Section SHA-256: '+d.learningSection.sectionSha)+'</p>':''}
+      ${d.learningSection?'<p>'+esc(d.learningSection.partial?'Section only: L'+d.learningSection.start+'–'+d.learningSection.end+' / '+d.learningSection.totalLines:(/^L\d+-\d+__/.test(d.learningSection.name)?'Selected window: ':'Complete file: ')+d.learningSection.totalLines+' lines')+'</p><p>'+esc('Source SHA-256: '+d.learningSection.sha)+'</p><p>'+esc('Section SHA-256: '+d.learningSection.sectionSha)+'</p>':''}
     </div>
 
     <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;">${esc(fullText||'No original content available.')}</pre>
@@ -1835,6 +1852,103 @@ attachments=[];
 if(activeEnvironment==='testing')try{attachments=JSON.parse(sessionStorage.getItem(fileKey(currentId))||'[]')}catch{}
 showFiles();
 }
+// Read only the chosen interval. No arbitrary whole-file size ceiling on the picker.
+async function readWindow(file){
+  const choice=prompt(file.name+' · '+file.size+' bytes. Select original lines for this chat (up to 100 KB per request). Line numbers in this section restart at 1.','1-100');
+  const m=choice?.trim().match(/^(\d+)-(\d+)$/);
+  const a=Number(m?.[1]),b=Number(m?.[2]);
+  if(!Number.isSafeInteger(a)||a<1||!Number.isSafeInteger(b)||b<a)throw Error('Select a valid range, e.g. 50-120.');
+  const reader=file.stream().getReader(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let line=1,buf='',selected='',last=0;
+  try{
+    while(line<=b){
+      const {done,value}=await reader.read();
+      buf+=dec.decode(value,{stream:!done});
+      let pos=0;
+      for(const match of buf.matchAll(/\r\n?|\n/g)){
+        if(!done&&match[0]==='\r'&&match.index===buf.length-1)break;
+        const end=match.index+match[0].length;
+        if(line>=a)selected+=buf.slice(pos,end);
+        pos=end;last=line++;
+        if(selected.length>100000)throw Error('Select fewer lines.');
+        if(line>b)break;
+      }
+      buf=buf.slice(pos);
+      if(done){if(line<=b&&buf){last=line;if(line>=a)selected+=buf}break}
+      if(line<a&&buf.length>100000)buf=buf.endsWith('\r')?'\r':'';
+      if(line>=a&&line<=b&&buf.length>100000)throw Error('Line too long for one request.');
+    }
+  }finally{await reader.cancel()}
+  if(!selected.trim())throw Error('Empty or missing range.');
+  const slice=new File([selected],'L'+a+'-'+last+'__'+file.name);
+  if(slice.size>100000||slice.name.length>180)throw Error('Use a shorter range or filename.');
+  return slice;
+}
+function csvRows(s){
+  const rows=[];let row=[],cell='',quote=false,closed=false;
+  for(let j=0;j<=s.length;j++){
+    const c=s[j];
+    if(quote){
+      if(c===undefined)throw Error('Unclosed CSV field');
+      if(c==='"'){if(s[j+1]==='"'){cell+='"';j++}else{quote=false;closed=true}}
+      else cell+=c;
+    }else if(c===','||c==='\n'||c==='\r'||c===undefined){
+      row.push(cell.trim());cell='';closed=false;
+      if(c!==','){
+        if(row.length>1||row[0])rows.push(row);
+        row=[];if(c==='\r'&&s[j+1]==='\n')j++;
+      }
+    }else if(closed)throw Error('Unexpected CSV text');
+    else if(c==='"'&&!cell)quote=true;
+    else if(c==='"')throw Error('Invalid CSV quote');
+    else cell+=c;
+  }
+  if(rows.length<2||rows.some(r=>r.length!==rows[0].length)||rows[0].length>200)throw Error('Expected a CSV header and equal-width rows, up to 200 columns.');
+  return rows;
+}
+function localTool(q,files){
+  const cmd=q.split(/\s/)[0].toLowerCase(),output=[];
+  const safe=s=>String(s).replace(/[\x60<>\[\]*_~|\\]/g,' ').replace(/[\r\n]/g,' ').slice(0,180);
+  const reply=(answer,status)=>({answer,toolRouting:{action:cmd.slice(1),status},attachmentReceipt:files.map(({name,sha})=>({name,sha}))});
+  try{
+    if(!files.length)throw Error('Activate a file first.');
+    const lines=f=>f.text.split(/\r\n?|\n/);
+    if(cmd==='/find'){
+      const term=q.slice(5).trim().toLowerCase();if(!term)throw Error('Use /find keyword');
+      let count=0;
+      for(const f of files)lines(f).forEach((v,j)=>{
+        const idx=v.toLowerCase().indexOf(term);
+        if(idx>=0&&++count<=25)output.push(safe(f.name)+' · L'+(j+1)+' · '+safe(v.slice(Math.max(0,idx-40))));
+      });
+      output.unshift(count+' matching lines · first 25 sanitized previews · use /lines for original');
+    }else if(cmd==='/diff'){
+      if(files.length!==2)throw Error('Activate exactly two files.');
+      const [a,b]=files.map(lines);let n=0;
+      for(let j=0;j<Math.max(a.length,b.length);j++)if(a[j]!==b[j]&&++n<=16)output.push('L'+(j+1)+' · A '+safe(a[j]??'(absent)')+' → B '+safe(b[j]??'(absent)'));
+      output.unshift(n+' differing line positions · normalized line endings · first 16 sanitized previews');
+    }else{
+      if(files.length!==1)throw Error('Activate exactly one file.');
+      const text=files[0].text.replace(/^\uFEFF/,'');
+      if(cmd==='/json'){
+        let v;try{v=JSON.parse(text)}catch{throw Error('Invalid JSON syntax.')}
+        output.push('Valid JSON syntax · '+(Array.isArray(v)?v.length+' array items':v===null?'null':typeof v==='object'?Object.keys(v).length+' top-level keys':typeof v));
+      }else{
+        const [header,...rows]=csvRows(text);
+        output.push(rows.length+' rows · '+header.length+' columns · blank fields excluded · decimal notation');
+        header.forEach((h,j)=>{
+          const cells=rows.map(r=>r[j]).filter(Boolean);
+          if(!cells.length||!cells.every(x=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(x)))return;
+          const values=cells.map(Number),sum=values.reduce((a,b)=>a+b,0);
+          if(!Number.isFinite(sum)||values.some(v=>Math.abs(v)>Number.MAX_SAFE_INTEGER))throw Error('Numeric range exceeded.');
+          output.push((j+1)+' · '+safe(h)+' · n '+values.length+' · min '+Math.min(...values)+' · max '+Math.max(...values)+' · sum '+sum+' · mean '+sum/values.length);
+        });
+        if(output.length===1)output.push('No fully numeric columns.');
+      }
+    }
+    return reply(output.join('\n\n')+'\n\n'+files.map(f=>safe(f.name)+' · SHA-256 '+f.sha).join('\n'),'completed');
+  }catch(e){return reply(e.message,'not_executed')}
+}
+
 async function readFiles(e){
 if(reading||chatRequestBusy||pendingLearn){e.target.value='';alert('Finish current request first.');return}
 const batch=[...e.target.files],id=fileChatId,token=authToken;
@@ -1843,19 +1957,20 @@ if(new Set(batch.map(f=>f.name.toLowerCase())).size!==batch.length){alert('Dupli
 e.target.value='';
 reading=$('sendBtn').disabled=true;
 try{
-let next=attachments.slice();
-for(const f of batch){
-if(f.size>100000||!f.size||f.name.length>180||!/\.(txt|md|csv|json|html?|xml|log|m?js|py|css|ts|jsx|tsx|java|c|cpp|h|sql|toml|ya?ml)$/i.test(f.name))throw Error('Choose UTF-8 text or code up to 100 KB.');
+let next=attachments.slice();const added=new Set();
+for(let f of batch){
+if(!f.size||f.name.length>180||!/\.(txt|md|csv|json|html?|xml|log|m?js|py|css|ts|jsx|tsx|java|c|cpp|h|sql|toml|ya?ml)$/i.test(f.name))throw Error('Choose UTF-8 text or code.');
+if(f.size>100000)f=await readWindow(f);
 const b=await f.arrayBuffer(),text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);
 if(!text.trim()||text.includes('\0'))throw Error('Unreadable file');
 const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
 next=next.filter(x=>x.name.toLowerCase()!==f.name.toLowerCase());
-next.push({name:f.name,text,sha,size:f.size});
+added.add(f.name);next.push({name:f.name,text,sha,size:f.size});
 }
-if(next.length>6||next.reduce((n,f)=>n+f.size,0)>100000)throw Error('Max 6 files, 100 KB combined. Remove an old file first.');
+if(next.length>6||next.filter(f=>added.has(f.name)).reduce((n,f)=>n+f.size,0)>100000)throw Error('Max 6 files, 100 KB combined. Remove an old file first.');
 if(token&&token===authToken&&id===fileChatId){
 attachments=next;
-for(const f of next)f.off=!batch.some(b=>b.name===f.name);
+for(const f of next)f.off=!added.has(f.name);
 rememberFiles();
 }
 }catch(err){alert(err.message+' · Selection unchanged.')}
@@ -1865,7 +1980,7 @@ finally{reading=$('sendBtn').disabled=false}
 function attachmentIntent(q,files=[]){
   q=String(q||"").trim();
   if(!q)return files.length?"file":"other";
-  if(/^\/(?:lines|learnfile)\b/i.test(q))return "file";
+  if(/^\/(?:lines|learnfile|find|diff|stats|json)\b/i.test(q))return "file";
   if(q.startsWith("/"))return "other";
   const named=files.some(f=>f&&typeof f.name==="string"&&f.name&&q.toLowerCase().includes(f.name.toLowerCase()));
   const own=/\b(?:apn[aei]|own|project|tumhar[aei]|your)\s+(?:system|project|backend|frontend|worker\.js|index\.html|source|sandbox|files?)\b|\bgithub\b|\b(?:sandbox|production)\s+branch\b/i.test(q);
@@ -1892,6 +2007,9 @@ function attachmentIntent(q,files=[]){
 function pickFiles(q){
 if(activeEnvironment!=='testing')return attachments.slice();
 if(attachmentIntent(q,attachments)!=='file')return [];
+if(/^\/(find|stats|diff|json)\b/i.test(q))return attachments.filter(f=>!f.off);
+const cmd=q.match(/^\/(?:lines|learnfile)\s+\d+(?:\s*[-–—]\s*\d+)?\s+(.+)$/i);
+if(cmd)return attachments.filter(f=>!f.off&&f.name.toLowerCase()===cmd[1].trim().replace(/^(["'\x60])(.+)\1$/,"$2").toLowerCase());
 const hasName=f=>String(q).toLowerCase().includes(f.name.toLowerCase());
 const named=attachments.filter(hasName);
 if(named.length)return named.some(f=>f.off)?[]:named;
@@ -2059,7 +2177,7 @@ el.innerHTML=icon(k)+(captions[k]||'');el.setAttribute('aria-label',captions[k]|
 function showFiles(){
 const test=activeEnvironment==='testing';
 $('files').innerHTML=attachments.map((f,i)=>'<button class="secondary" data-pick="'+i+'" title="'+(f.sha||'')+'">'+(test?(f.off?'Off · ':'Active · '):'')+esc(f.name)+(test?' · '+f.size+' B':'')+'</button><button class="secondary" aria-label="Remove file" data-remove="'+i+'">×</button>').join('');
-$('prompt').placeholder=test&&attachments.some(f=>!f.off)?'Ask about a file by name · Tap name to pause':'Message A+ GPT…';
+$('prompt').placeholder=test&&attachments.some(f=>!f.off)?'Ask about a file by name · Tap name to pause':test?'Message A+ GPT… · /tools':'Message A+ GPT…';
 }
 $('files').onclick=e=>{
 if(reading||chatRequestBusy)return;
